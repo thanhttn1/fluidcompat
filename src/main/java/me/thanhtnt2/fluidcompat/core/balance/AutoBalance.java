@@ -42,8 +42,16 @@ public final class AutoBalance {
         return (int) Math.min(scaled, Integer.MAX_VALUE);
     }
 
+    /**
+     * Average server tick time in milliseconds, as the server itself reports it.
+     * Shared so every consumer (slowdown factor, sweep guard) reads the same number.
+     */
+    public static double averageTickMillis(MinecraftServer server) {
+        return server.getAverageTickTimeNanos() / NANOS_PER_MILLI;
+    }
+
     private static int computeSlowdown(MinecraftServer server) {
-        double averageMillis = server.getAverageTickTimeNanos() / NANOS_PER_MILLI;
+        double averageMillis = averageTickMillis(server);
         double targetMillis = targetMillis();
         if (averageMillis <= targetMillis) {
             return 1;
