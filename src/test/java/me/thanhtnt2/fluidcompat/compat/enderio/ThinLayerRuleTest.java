@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** Unit level only: the number rules of the Ender IO hooks. Says nothing about the running game. */
+/** The number rules of the Ender IO hooks. */
 class ThinLayerRuleTest {
 
     @Test

@@ -1,5 +1,7 @@
 package me.thanhtnt2.fluidcompat.api;
 
+import me.thanhtnt2.fluidcompat.api.sweep.FluidSweepService;
+
 /**
  * Entry point of the Fluid Compat addon API.
  *
@@ -19,6 +21,7 @@ public final class FluidCompatApi {
     public static final int MILLIBUCKETS_PER_LEVEL = 1000 / LEVELS_PER_BUCKET;
 
     private static volatile FiniteFluidService service;
+    private static volatile FluidSweepService sweepService;
 
     private FluidCompatApi() {
     }
@@ -36,6 +39,19 @@ public final class FluidCompatApi {
         return current;
     }
 
+    /**
+     * Returns the leftover-fluid sweep service. Same lifetime rules as {@link #service()}.
+     *
+     * @throws IllegalStateException if Fluid Compat has not finished its common setup yet
+     */
+    public static FluidSweepService sweeps() {
+        FluidSweepService current = sweepService;
+        if (current == null) {
+            throw new IllegalStateException("Fluid Compat API was used before common setup finished");
+        }
+        return current;
+    }
+
     public static boolean isReady() {
         return service != null;
     }
@@ -46,5 +62,13 @@ public final class FluidCompatApi {
             throw new IllegalStateException("Fluid Compat API is already bound");
         }
         service = newService;
+    }
+
+    /** Internal: called once by Fluid Compat itself. Addons must never call this. */
+    public static void bindSweeps(FluidSweepService newService) {
+        if (sweepService != null) {
+            throw new IllegalStateException("Fluid Compat sweep API is already bound");
+        }
+        sweepService = newService;
     }
 }

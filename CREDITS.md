@@ -54,6 +54,17 @@ What Fluid Compat does with it, stated plainly:
   assets. It references the Drain and Niard classes by name at runtime and only changes how they treat thin fluid
   layers of finite fluids; the conduit bundle is only added to the list of pipe blocks.
 
+## GregTech CEu Modern
+
+* GregTech CEu Modern by the GregTech CEu team and contributors (LGPL-3.0). Fluid Compat contains no GregTech code or
+  assets. It references the Pump class by name at runtime and only reads its tank and energy through reflection; the
+  thin water it drains is taken out of the world through Flowing Fluids' API.
+
+## Ad Astra
+
+* Ad Astra by Team Resourceful (Terrarium License). Fluid Compat contains no Ad Astra code or assets. It references
+  the Water Pump class by name at runtime and only changes how much fluid the pump adds to its tank.
+
 ## Reporting bugs
 
 **Report every Fluid Compat bug to me (thanhttn1), not to the author of Flowing Fluids or of any other mod.**
@@ -73,6 +84,8 @@ Licenses below are as declared in the mods' own metadata (versions we tested aga
 | Mekanism Elements 3.0.x | FixedDolphin927, NadienDev | MIT |
 | Mekanism Diesel Generators 1.5.x | Noe | Apache-2.0 |
 | Ender IO 8.2.x | CrazyPants, tterrag and contributors | CC0 |
+| GregTech CEu Modern 7.0.x | GregTech CEu team | LGPL-3.0 |
+| Ad Astra 1.16.x | Team Resourceful | Terrarium License |
 | Fluidlogged 2.0.x | Leximon | MIT |
 | Jade 15.x | Snownee | CC-BY-NC-SA-4.0 |
 | Just Enough Items 19.x | mezz | MIT |

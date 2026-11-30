@@ -55,6 +55,8 @@ public final class CompatBootstrap {
         CompatModuleRegistry.register(new MekanismDieselGeneratorsCompatModule());
         CompatModuleRegistry.register(new CreateCompatModule());
         CompatModuleRegistry.register(new me.thanhtnt2.fluidcompat.compat.enderio.EnderIoCompatModule());
+        CompatModuleRegistry.register(new me.thanhtnt2.fluidcompat.compat.gtceu.GtceuCompatModule());
+        CompatModuleRegistry.register(new me.thanhtnt2.fluidcompat.compat.adastra.AdAstraCompatModule());
         CompatModuleRegistry.register(new FluidloggedCompatModule());
         CompatModuleRegistry.register(new FlowingFluidsPipesCompatModule());
         CompatModuleRegistry.register(new me.thanhtnt2.fluidcompat.compat.flowingfluids.patches.FlowingFluidsPatchesCompatModule());
@@ -74,6 +76,8 @@ public final class CompatBootstrap {
             activate(module);
         }
         NeoForge.EVENT_BUS.addListener(IntakeAuditLogger::onIntake);
+        // A guard trip in one world must not follow the player into the next one
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStartingEvent event) -> me.thanhtnt2.fluidcompat.core.sweep.FluidSweepServiceImpl.resetGuard());
         FluidCompatLog.info("Compat setup finished: {}", summary());
     }
 

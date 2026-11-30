@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** Unit level only: the rule behind the Seawater Pump thin water hook. Says nothing about the running game. */
+/** The rule behind the Seawater Pump thin water hook. */
 class ThinWaterRuleTest {
 
     @Test

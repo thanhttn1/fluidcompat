@@ -4,6 +4,7 @@ import me.thanhtnt2.fluidcompat.FluidCompat;
 import me.thanhtnt2.fluidcompat.api.DrainBackendRegistry;
 import me.thanhtnt2.fluidcompat.api.FluidCompatApi;
 import me.thanhtnt2.fluidcompat.core.backend.VanillaDrainBackend;
+import me.thanhtnt2.fluidcompat.core.sweep.FluidSweepServiceImpl;
 
 /** Wires the API to its default implementation. Runs once on the main thread after all mods are constructed. */
 public final class FluidCompatBootstrap {
@@ -18,5 +19,6 @@ public final class FluidCompatBootstrap {
             FluidCompat.LOGGER.info("Flowing Fluids detected: finite fluids will be drained through its API");
         });
         FluidCompatApi.bind(new FiniteFluidServiceImpl());
+        FluidCompatApi.bindSweeps(new FluidSweepServiceImpl());
     }
 }

@@ -15,8 +15,7 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
 /**
- * Unit level only: the guard is run on small hand-built classes that mimic the shape of the real pump. The real
- * Mekanism Elements 3.0.19 class was checked separately (bytecode read, guard returns no problem).
+ * Runs the guard on small classes built in the test with the call shape of the Mekanism Elements Seawater Pump.
  */
 class SeawaterWaterCheckShapeTest {
 

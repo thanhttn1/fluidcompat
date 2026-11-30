@@ -29,6 +29,8 @@ Fluid removal goes through the Flowing Fluids API.
 | **PneumaticCraft: Repressurized** | Liquid Hopper (also thin leftover water) and Gas Lift stop duplicating water |
 | **Immersive Engineering** | Fluid Pump takes real source blocks, empties ponds fully, leaves no cobblestone |
 | **Ender IO** | Drain also empties thin water layers and keeps running on them; Niard no longer loses water over a thin layer; conduit bundle counts as a submerged pipe |
+| **GregTech CEu Modern** | Pump empties the thin water layers left around its pump head, and its tank receives exactly what the world gave up |
+| **Ad Astra** | Water Pump takes its water from the world instead of making it out of nothing, and keeps working on thin water layers |
 | **Alex's Caves** | Drain moves finite fluid level by level (Copper Valve needs nothing) |
 | **Create** | Handled by Flowing Fluids itself; Fluid Compat only checks the combination |
 | **Immersive Petroleum** | Nothing needed: its pumpjacks draw from underground reservoirs |

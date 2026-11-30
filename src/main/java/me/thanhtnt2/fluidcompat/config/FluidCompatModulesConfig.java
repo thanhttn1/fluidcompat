@@ -52,6 +52,22 @@ public final class FluidCompatModulesConfig {
 
     public static final ModConfigSpec.BooleanValue MDG_PUMPS_ENABLED;
 
+    public static final ModConfigSpec.BooleanValue GTCEU_PUMP_ENABLED;
+    public static final ModConfigSpec.BooleanValue GTCEU_PUMP_DRAIN_LEFTOVERS;
+
+    public static final ModConfigSpec.BooleanValue ADASTRA_PUMP_ENABLED;
+    public static final ModConfigSpec.BooleanValue ADASTRA_PUMP_DRAIN_THIN_WATER;
+
+    public static final ModConfigSpec.BooleanValue SWEEP_ENABLED;
+    public static final ModConfigSpec.IntValue SWEEP_MAX_PER_TICK;
+    public static final ModConfigSpec.IntValue SWEEP_MAX_MICROS_PER_TICK;
+    public static final ModConfigSpec.IntValue SWEEP_EMERGENCY_MSPT;
+    public static final ModConfigSpec.IntValue SWEEP_TRIP_COOLDOWN_SECONDS;
+    public static final ModConfigSpec.IntValue SWEEP_MAX_TRIPS_PER_SESSION;
+    public static final ModConfigSpec.IntValue SWEEP_IDLE_BACKOFF_MAX_CYCLES;
+    public static final ModConfigSpec.IntValue SWEEP_REACH;
+    public static final ModConfigSpec.IntValue SWEEP_SCAN_CELLS_PER_CALL;
+
     public static final ModConfigSpec.BooleanValue ENDERIO_ENABLED;
     public static final ModConfigSpec.BooleanValue ENDERIO_CONDUITS_AS_PIPES;
     public static final ModConfigSpec.BooleanValue ENDERIO_DRAIN_THIN_WATER;
@@ -182,6 +198,29 @@ public final class FluidCompatModulesConfig {
                 .comment("Let the Seawater Pump keep working when the water below it is a thin Flowing Fluids layer instead of a full",
                         "source block. Every cycle the world pays for the seawater out of that very cell, so without this the pump",
                         "stops after a cycle or two. Output is unchanged and always paid by the world.")
+                .define("drainThinWater", true);
+        BUILDER.pop();
+
+        BUILDER.push("gtceu_pump");
+        GTCEU_PUMP_ENABLED = BUILDER
+                .comment("Needs GregTech CEu Modern. Lets the electric Pump drain what its own search cannot see: thin Flowing Fluids "
+                        + "layers, which are not source blocks. The world pays for every level the pump receives.")
+                .define("enabled", true);
+        GTCEU_PUMP_DRAIN_LEFTOVERS = BUILDER
+                .comment("When the pump has no source block left to take, sweep the thin water around its pump head "
+                        + "(within sweep.reach) and give the pump exactly the levels the world gave up.")
+                .define("drainLeftovers", true);
+        BUILDER.pop();
+
+        BUILDER.push("ad_astra_water_pump");
+        ADASTRA_PUMP_ENABLED = BUILDER
+                .comment("Needs Ad Astra. Its Water Pump makes water out of nothing: it only checks that there is water under it and then",
+                        "adds fluid to its tank every tick. While water is finite the world pays for every unit the pump makes.",
+                        "general.compatEnabled = false turns the hook off too.")
+                .define("enabled", true);
+        ADASTRA_PUMP_DRAIN_THIN_WATER = BUILDER
+                .comment("Let the Water Pump keep working when the water under it is a thin Flowing Fluids layer instead of a full source",
+                        "block. The world still pays for everything the pump makes, so a cell that runs dry makes the pump slow down.")
                 .define("drainThinWater", true);
         BUILDER.pop();
 
@@ -360,6 +399,43 @@ public final class FluidCompatModulesConfig {
                         "Reactions between two different fluids or blocks are still checked in full. Needs a GAME RESTART.",
                         "Turn it off if you ever see a fluid reaction that no longer happens.")
                 .define("fastInteractionChecks", true);
+        BUILDER.pop();
+
+        BUILDER.push("sweep");
+        SWEEP_ENABLED = BUILDER
+                .comment("Master switch of leftover-fluid sweeping for machines that only see full source blocks.")
+                .define("enabled", true);
+        SWEEP_MAX_PER_TICK = BUILDER
+                .comment("Most sweeps allowed in one server tick, shared by every machine. Lowered automatically "
+                        + "while Auto Balanced Compat slows work down. Extra requests wait for the machine's next cycle.")
+                .defineInRange("maxSweepsPerTick", 8, 1, 64);
+        SWEEP_MAX_MICROS_PER_TICK = BUILDER
+                .comment("Guard: if sweeping uses more than this many microseconds per tick on average over one second, "
+                        + "sweeping is switched off for the cooldown below. 1500 is about 3% of a 50 ms tick.")
+                .defineInRange("maxMicrosPerTick", 1500, 100, 20000);
+        SWEEP_EMERGENCY_MSPT = BUILDER
+                .comment("Guard: if the average server tick time is above this many milliseconds during a second in which "
+                        + "sweeps ran, sweeping is switched off for the cooldown below.")
+                .defineInRange("emergencyMspt", 90, 51, 1000);
+        SWEEP_TRIP_COOLDOWN_SECONDS = BUILDER
+                .comment("How long sweeping stays off after the guard stopped it.")
+                .defineInRange("tripCooldownSeconds", 30, 1, 3600);
+        SWEEP_MAX_TRIPS_PER_SESSION = BUILDER
+                .comment("After this many guard stops sweeping stays off until the server restarts.")
+                .defineInRange("maxTripsPerSession", 3, 1, 100);
+        SWEEP_IDLE_BACKOFF_MAX_CYCLES = BUILDER
+                .comment("A machine that found nothing to sweep waits up to this many of its own cycles before looking "
+                        + "again, so idle pumps cost almost nothing. 0 = look every cycle.")
+                .defineInRange("idleBackoffMaxCycles", 4, 0, 40);
+        SWEEP_REACH = BUILDER
+                .comment("How far from a machine, in blocks, a sweep looks for leftover fluid when nothing is right next to it. "
+                        + "Flowing Fluids spreads thin water that stops moving at a small height difference, so water farther "
+                        + "away than this is not reached unless it flows closer. The search is spread over many cycles.")
+                .defineInRange("reach", 8, 1, 32);
+        SWEEP_SCAN_CELLS_PER_CALL = BUILDER
+                .comment("Most positions looked at per sweep call while searching beyond the cells next to the machine. "
+                        + "Each position costs two block reads. Lower is lighter on the server and slower to find far water.")
+                .defineInRange("scanCellsPerCall", 24, 1, 256);
         BUILDER.pop();
 
         SPEC = BUILDER.build();

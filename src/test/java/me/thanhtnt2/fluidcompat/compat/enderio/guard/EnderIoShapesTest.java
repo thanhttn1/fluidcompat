@@ -17,8 +17,7 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
 /**
- * Unit level only: the guards run on small hand-built classes with the shape of the real Ender IO 8.2.12-beta classes.
- * The real classes were checked separately (bytecode read, both guards return no problem, mutations are refused).
+ * Runs the guards on small classes built in the test with the call shape of the Ender IO Drain and Niard.
  */
 class EnderIoShapesTest {
 

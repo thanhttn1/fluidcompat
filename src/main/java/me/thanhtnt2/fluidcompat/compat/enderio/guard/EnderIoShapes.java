@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
  * method still has exactly these calls, in this order" and nothing else that could change the world. Anything else and
  * the hook stays off with a reason in the log. Pure ASM and pure strings: nothing here loads Minecraft.
  *
- * <p>Checked against Ender IO 8.2.12-beta (the real classes pass, hand-made mutations do not).
+ * <p>Written for Ender IO 8.2.x.
  */
 public final class EnderIoShapes {
 

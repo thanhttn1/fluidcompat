@@ -2,6 +2,26 @@
 
 Versioning: `2.X.0` for a big update (new mod support), `2.X.Y` for a small update or fix.
 
+## 2.4.0
+
+* **New: Ad Astra support** (Water Pump). The pump never took anything from the world: it only checked that there was
+  water under it and added fluid to its tank every tick, so its water was endless. The world now pays for every
+  millibucket the pump makes, in whole levels, and the pump slows down or stops when the water under it really runs
+  short. It also keeps working when the water under it is a thin Flowing Fluids layer instead of a full source block.
+  * Switches in the new `ad_astra_water_pump` section: `enabled`, `drainThinWater`; also in the "Mod Compat List" tab.
+* **New: GregTech CEu Modern support** (electric Pump). The Pump takes whole source blocks and was already finite, but
+  it walked past the thin layers Flowing Fluids leaves behind and sat idle next to puddles. When it has no source block
+  left, it now drains the thin water around its pump head and its tank receives exactly what the world gave up. It pays
+  the energy of one normal cycle for it.
+  * Switches in the new `gtceu_pump` section: `enabled`, `drainLeftovers`.
+* New `sweep` section: the shared limits of this leftover draining (sweeps per tick, cost limit, emergency tick time,
+  search reach). It stops itself when the server lags and starts again after a cooldown, and a stop in one world does
+  not carry over to the next one. Also in the "Mod Compat List" tab.
+* Each hook checks the other mod's code when it loads and switches itself off with a log line if that code looks
+  different. The log says "hook allowed" when the check passes and "reached for the first time" when the game really
+  uses the hook.
+* Tests for the Ad Astra accounting and for the code checks of Ad Astra, Ender IO and the Seawater Pump.
+
 ## 2.3.0
 
 * **New: Ender IO support**.

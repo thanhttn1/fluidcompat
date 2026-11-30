@@ -9,7 +9,7 @@ import me.thanhtnt2.fluidcompat.config.FluidCompatModulesConfig;
 import me.thanhtnt2.fluidcompat.logging.FluidCompatLog;
 
 /**
- * Ender IO. What was checked in its bytecode (8.2.12-beta):
+ * Ender IO (8.2.x). What its machines do with fluids in the world:
  * <ul>
  *   <li>The Drain removes only source blocks (it sets the block to air and receives one bucket), so it never made
  *       fluid. It ignores the thin layers Flowing Fluids leaves behind and stops when the block under it is one.</li>

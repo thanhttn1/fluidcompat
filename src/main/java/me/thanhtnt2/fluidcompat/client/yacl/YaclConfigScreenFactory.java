@@ -83,11 +83,14 @@ public final class YaclConfigScreenFactory {
                 .group(buildMekanismElementsGroup())
                 .group(buildMekanismDieselGeneratorsGroup())
                 .group(buildEnderIoGroup())
+                .group(buildGtceuGroup())
+                .group(buildAdAstraGroup())
                 .group(buildAlexsCavesGroup())
                 .group(buildImmersiveEngineeringGroup())
                 .group(buildPneumaticCraftGroup())
                 .group(buildCreateGroup())
                 .group(buildAutoBalancedGroup())
+                .group(buildSweepGroup())
                 .group(buildFluidloggedGroup())
                 .group(buildFlowingFluidsPipesGroup())
                 .group(buildFlowingFluidPatchesGroup());
@@ -164,6 +167,42 @@ public final class YaclConfigScreenFactory {
                 .option(slider("seawaterMinTicks", FluidCompatModulesConfig.SEAWATER_MIN_TICKS_BETWEEN_INTAKES, 0, 6000, 20, installed))
                 .option(choice("seawaterShortfall", FluidCompatModulesConfig.SEAWATER_SHORTFALL, ShortfallBehavior.class, installed))
                 .option(toggle("seawaterDrainThinWater", FluidCompatModulesConfig.SEAWATER_DRAIN_THIN_WATER, installed))
+                .build();
+    }
+
+    private static OptionGroup buildGtceuGroup() {
+        boolean installed = isLoaded("gtceu");
+        return OptionGroup.createBuilder()
+                .name(Component.translatable("fluidcompat.group.gtceu"))
+                .description(OptionDescription.of(Component.translatable("fluidcompat.group.gtceu.desc")))
+                .option(toggle("gtceuPumpEnabled", FluidCompatModulesConfig.GTCEU_PUMP_ENABLED, installed))
+                .option(toggle("gtceuPumpLeftovers", FluidCompatModulesConfig.GTCEU_PUMP_DRAIN_LEFTOVERS, installed))
+                .build();
+    }
+
+    private static OptionGroup buildAdAstraGroup() {
+        boolean installed = isLoaded("ad_astra");
+        return OptionGroup.createBuilder()
+                .name(Component.translatable("fluidcompat.group.adastra"))
+                .description(OptionDescription.of(Component.translatable("fluidcompat.group.adastra.desc")))
+                .option(toggle("adastraPumpEnabled", FluidCompatModulesConfig.ADASTRA_PUMP_ENABLED, installed))
+                .option(toggle("adastraPumpThin", FluidCompatModulesConfig.ADASTRA_PUMP_DRAIN_THIN_WATER, installed))
+                .build();
+    }
+
+    private static OptionGroup buildSweepGroup() {
+        return OptionGroup.createBuilder()
+                .name(Component.translatable("fluidcompat.group.sweep"))
+                .description(OptionDescription.of(Component.translatable("fluidcompat.group.sweep.desc")))
+                .option(toggle("sweepEnabled", FluidCompatModulesConfig.SWEEP_ENABLED, true))
+                .option(slider("sweepMaxPerTick", FluidCompatModulesConfig.SWEEP_MAX_PER_TICK, 1, 64, 1, true))
+                .option(slider("sweepMaxMicros", FluidCompatModulesConfig.SWEEP_MAX_MICROS_PER_TICK, 100, 20000, 100, true))
+                .option(slider("sweepEmergencyMspt", FluidCompatModulesConfig.SWEEP_EMERGENCY_MSPT, 51, 1000, 1, true))
+                .option(slider("sweepTripCooldown", FluidCompatModulesConfig.SWEEP_TRIP_COOLDOWN_SECONDS, 1, 3600, 1, true))
+                .option(slider("sweepMaxTrips", FluidCompatModulesConfig.SWEEP_MAX_TRIPS_PER_SESSION, 1, 100, 1, true))
+                .option(slider("sweepIdleBackoff", FluidCompatModulesConfig.SWEEP_IDLE_BACKOFF_MAX_CYCLES, 0, 40, 1, true))
+                .option(slider("sweepReach", FluidCompatModulesConfig.SWEEP_REACH, 1, 32, 1, true))
+                .option(slider("sweepScanCells", FluidCompatModulesConfig.SWEEP_SCAN_CELLS_PER_CALL, 1, 256, 1, true))
                 .build();
     }
 

@@ -63,6 +63,14 @@ public final class DebugSnapshot {
                 FluidCompatModulesConfig.SEAWATER_MIN_TICKS_BETWEEN_INTAKES.get(), FluidCompatModulesConfig.SEAWATER_SHORTFALL.get(),
                 FluidCompatModulesConfig.SEAWATER_DRAIN_THIN_WATER.get());
         FluidCompatLog.info("config[mekanism_diesel_generators] enabled={}", FluidCompatModulesConfig.MDG_PUMPS_ENABLED.get());
+        FluidCompatLog.info("config[gtceu_pump] enabled={} leftovers={}; config[ad_astra_water_pump] enabled={} thinWater={}; mixin allowed [gtceu_pump]={} [ad_astra_pump]={} [ad_astra_pump_thin]={}",
+                FluidCompatModulesConfig.GTCEU_PUMP_ENABLED.get(), FluidCompatModulesConfig.GTCEU_PUMP_DRAIN_LEFTOVERS.get(),
+                FluidCompatModulesConfig.ADASTRA_PUMP_ENABLED.get(), FluidCompatModulesConfig.ADASTRA_PUMP_DRAIN_THIN_WATER.get(),
+                CompatMixinState.isApplied("gtceu_pump"), CompatMixinState.isApplied("ad_astra_pump"), CompatMixinState.isApplied("ad_astra_pump_thin"));
+        FluidCompatLog.info("config[sweep] enabled={} maxPerTick={} maxMicros={} emergencyMspt={} reach={} scanCells={}",
+                FluidCompatModulesConfig.SWEEP_ENABLED.get(), FluidCompatModulesConfig.SWEEP_MAX_PER_TICK.get(),
+                FluidCompatModulesConfig.SWEEP_MAX_MICROS_PER_TICK.get(), FluidCompatModulesConfig.SWEEP_EMERGENCY_MSPT.get(),
+                FluidCompatModulesConfig.SWEEP_REACH.get(), FluidCompatModulesConfig.SWEEP_SCAN_CELLS_PER_CALL.get());
         FluidCompatLog.info("config[enderio] enabled={} conduitBundlesAsPipes={} drainThinFluids={} niardRefundReplacedLevels={}",
                 FluidCompatModulesConfig.ENDERIO_ENABLED.get(), FluidCompatModulesConfig.ENDERIO_CONDUITS_AS_PIPES.get(),
                 FluidCompatModulesConfig.ENDERIO_DRAIN_THIN_WATER.get(), FluidCompatModulesConfig.ENDERIO_NIARD_REFUND.get());

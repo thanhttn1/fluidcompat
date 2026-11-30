@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** Unit level only: the per-tick limits of the orphan pipe cleanup. */
+/** The per-tick limits of the orphan pipe cleanup. */
 class CleanupBudgetTest {
 
     private static int chunksWorkedOff(CleanupBudget budget, int blockEntitiesPerChunk, int queued) {
