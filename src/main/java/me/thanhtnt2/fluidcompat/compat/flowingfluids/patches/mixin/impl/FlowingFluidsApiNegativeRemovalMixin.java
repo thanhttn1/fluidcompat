@@ -5,15 +5,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.material.Fluid;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Patch: {@code removeFluidAmountFromPos} subtracts {@code maxAmount} from the fluid in the cell, so a negative
- * amount from a careless caller turned a thin layer into a full source block, creating fluid. A negative request is
- * refused here; every valid call (zero or more) goes to the original code untouched.
- */
+@Pseudo
 @Mixin(targets = "traben.flowing_fluids.api.FlowingFluidsApiImpl", remap = false)
 public class FlowingFluidsApiNegativeRemovalMixin {
 

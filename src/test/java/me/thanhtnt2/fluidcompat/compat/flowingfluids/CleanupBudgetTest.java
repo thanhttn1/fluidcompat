@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** The per-tick limits of the orphan pipe cleanup. */
 class CleanupBudgetTest {
 
     private static int chunksWorkedOff(CleanupBudget budget, int blockEntitiesPerChunk, int queued) {
@@ -25,7 +24,6 @@ class CleanupBudgetTest {
 
     @Test
     void denseChunksAreLimitedByBlockEntities() {
-        // 2048 / 1500 -> the second chunk uses up the budget, the third is not started
         CleanupBudget budget = new CleanupBudget(8, 2048, 1);
         assertEquals(2, chunksWorkedOff(budget, 1500, 81));
         assertEquals(3000, budget.blockEntitiesVisited());

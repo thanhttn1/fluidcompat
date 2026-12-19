@@ -1,5 +1,5 @@
 {
-  "required": true,
+  "required": false,
   "minVersion": "0.8",
   "package": "me.thanhtnt2.fluidcompat.compat.modernindustrialization.mixin.impl",
   "plugin": "me.thanhtnt2.fluidcompat.compat.modernindustrialization.mixin.ModernIndustrializationMixinPlugin",
@@ -9,7 +9,7 @@
     "AbstractWaterPumpThinWaterMixin"
   ],
   "injectors": {
-    "defaultRequire": 1
+    "defaultRequire": 0
   },
   "overwrites": {
     "requireAnnotations": true

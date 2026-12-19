@@ -13,13 +13,6 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.spongepowered.asm.service.MixinService;
 
-/**
- * Decides per patch whether it is applied: the player must not have switched patches off, the target class must
- * exist, and the bug must still be present in the exact shape the patch repairs.
- *
- * <p>Unlike the other compat plugins this one guards two different target classes, so it cannot use the
- * single-target base class and keeps one verdict per patch in {@link CompatMixinState}.
- */
 public final class FlowingFluidsPatchesMixinPlugin implements IMixinConfigPlugin {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FluidCompat/Mixin");
@@ -32,7 +25,6 @@ public final class FlowingFluidsPatchesMixinPlugin implements IMixinConfigPlugin
 
     private static final String FLUID_UTILS_CLASS = "traben.flowing_fluids.FFFluidUtils";
 
-    // Read once: the answer cannot change while the game runs, and it is asked once per mixin class
     private String reasonToStayOff;
     private boolean fastChecksSwitchedOff;
 
@@ -41,19 +33,18 @@ public final class FlowingFluidsPatchesMixinPlugin implements IMixinConfigPlugin
         reasonToStayOff = PatchSwitch.reasonToStayOff();
         fastChecksSwitchedOff = PatchSwitch.fastInteractionChecksSwitchedOff();
         if (fastChecksSwitchedOff) {
-            LOGGER.info("[{}] fast interaction checks are off: flowing_fluid_patches.fastInteractionChecks is false", MODULE_ID);
+            LOGGER.info("[{}] fast interaction checks disabled via config", MODULE_ID);
         }
         if (reasonToStayOff != null) {
-            LOGGER.info("[{}] patches are off: {}", MODULE_ID, reasonToStayOff);
+            LOGGER.info("[{}] patches disabled: {}", MODULE_ID, reasonToStayOff);
         }
     }
 
     @Override
     public boolean shouldApplyMixin(String targetClass, String mixinClassName) {
-        // Keyed by the mixin class, not the target: two of our patches share FFFluidUtils
         String patchId = patchIdOf(mixinClassName);
         if (patchId == null) {
-            return false; // Not one of ours: never apply something this plugin does not know
+            return false;
         }
         boolean allowed = reasonToStayOff == null && !(FAST_CHECKS_PATCH_ID.equals(patchId) && fastChecksSwitchedOff);
         boolean apply = allowed && targetStillHasTheBug(targetClass, patchId);
@@ -82,8 +73,6 @@ public final class FlowingFluidsPatchesMixinPlugin implements IMixinConfigPlugin
         try {
             target = MixinService.getService().getBytecodeProvider().getClassNode(targetClass);
         } catch (Exception exception) {
-            // Catch-all on purpose: the checked exception types differ between Mixin versions,
-            // and "class not found" simply means this Flowing Fluids build does not have the class
             LOGGER.info("[{}] {} not found, patch skipped", patchId, targetClass);
             return false;
         }
@@ -93,13 +82,12 @@ public final class FlowingFluidsPatchesMixinPlugin implements IMixinConfigPlugin
         } else if (REMOVAL_PATCH_ID.equals(patchId)) {
             stillBroken = FlowingFluidsShapes.removalAcceptsNegativeAmounts(target);
         } else if (FAST_CHECKS_PATCH_ID.equals(patchId)) {
-            // A vanilla class, so it is only worth touching when Flowing Fluids is there to cause the update storm
             stillBroken = flowingFluidsIsPresent() && FlowingFluidsShapes.liquidBlockOnlyChecksThenSchedules(target);
         } else {
             stillBroken = FlowingFluidsShapes.removeAllFluidErasesAnyBlock(target);
         }
         if (!stillBroken) {
-            LOGGER.info("[{}] {} does not have the expected shape (fixed or changed), patch skipped", patchId, targetClass);
+            LOGGER.info("[{}] {} shape changed or fixed upstream, patch skipped", patchId, targetClass);
         }
         return stillBroken;
     }

@@ -3,7 +3,6 @@ package me.thanhtnt2.fluidcompat.compat.enderio.mixin;
 import me.thanhtnt2.fluidcompat.compat.GuardedCompatMixinPlugin;
 import me.thanhtnt2.fluidcompat.compat.enderio.guard.EnderIoShapes;
 
-/** Applies the Niard hook only while placeFluid and consumeResources still have exactly the calls the hook steers. */
 public final class EnderIoNiardMixinPlugin extends GuardedCompatMixinPlugin {
 
     public static final String MODULE_ID = "enderio_niard";

@@ -1,14 +1,15 @@
 {
-  "required": true,
+  "required": false,
   "minVersion": "0.8",
   "package": "me.thanhtnt2.fluidcompat.compat.mekanismdieselgenerators.mixin.impl",
   "plugin": "me.thanhtnt2.fluidcompat.compat.mekanismdieselgenerators.mixin.MekanismDieselGeneratorsMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "AuxDriveBlockEntityMixin"
+    "AuxDriveBlockEntityMixin",
+    "ProcessControllerBlockEntityMixin"
   ],
   "injectors": {
-    "defaultRequire": 1
+    "defaultRequire": 0
   },
   "overwrites": {
     "requireAnnotations": true

@@ -1,5 +1,7 @@
 package me.thanhtnt2.fluidcompat.core.sweep;
 
+import java.util.List;
+
 import me.thanhtnt2.fluidcompat.api.FiniteFluidService;
 import me.thanhtnt2.fluidcompat.api.FluidCompatApi;
 import me.thanhtnt2.fluidcompat.api.FluidIntakeRequest;
@@ -10,23 +12,18 @@ import me.thanhtnt2.fluidcompat.api.sweep.FluidSweepResult.Status;
 import me.thanhtnt2.fluidcompat.api.sweep.FluidSweepService;
 import me.thanhtnt2.fluidcompat.config.FluidCompatModulesConfig;
 import me.thanhtnt2.fluidcompat.core.balance.AutoBalance;
+import me.thanhtnt2.fluidcompat.core.thin.ThinFluidPolicy;
 import me.thanhtnt2.fluidcompat.logging.FluidCompatLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.material.Fluid;
 
-import java.util.List;
-
-/**
- * Default {@link FluidSweepService}: guard, find a start cell, then drain through the normal intake pipeline, so
- * the finite-fluid rules, the events and the backend choice are exactly the ones every other machine goes through.
- */
 public final class FluidSweepServiceImpl implements FluidSweepService {
 
     private static final int TICKS_PER_SECOND = 20;
     private static final long NANOS_PER_MICRO = 1_000L;
 
-    // Holds only counters, never a world or a machine
     private static final SweepGovernor GOVERNOR = new SweepGovernor();
 
     @Override
@@ -35,7 +32,8 @@ public final class FluidSweepServiceImpl implements FluidSweepService {
             return FluidSweepResult.of(Status.NOTHING_FOUND);
         }
         FiniteFluidService fluids = FluidCompatApi.service();
-        if (!fluids.isFinite(request.fluid())) {
+        Fluid requestedFluid = ThinFluidPolicy.normalize(request.fluid());
+        if (requestedFluid != null && !fluids.isFinite(requestedFluid)) {
             return FluidSweepResult.of(Status.UNMANAGED);
         }
         ServerLevel level = request.level();
@@ -48,7 +46,7 @@ public final class FluidSweepServiceImpl implements FluidSweepService {
         long startedAt = System.nanoTime();
         int drainedLevels = 0;
         try {
-            FluidSweepResult result = drain(fluids, request);
+            FluidSweepResult result = drain(fluids, request, requestedFluid);
             drainedLevels = result.drainedLevels();
             return result;
         } finally {
@@ -56,36 +54,92 @@ public final class FluidSweepServiceImpl implements FluidSweepService {
         }
     }
 
-    /** Called when a new server session starts, so a trip in one world does not follow the player into the next. */
     public static void resetGuard() {
         GOVERNOR.reset();
     }
 
     private static SweepGovernor.Decision decide(MinecraftServer server, long tick) {
         SweepGovernor.Settings settings = readSettings();
-        // The tick time is only measured when a window closes, not on every request
         double serverMspt = GOVERNOR.windowDue(tick) ? AutoBalance.averageTickMillis(server) : 0.0D;
         SweepGovernor.Decision decision = GOVERNOR.acquire(tick, serverMspt, AutoBalance.slowdown(server), settings);
         reportWindowEvent(settings);
         return decision;
     }
 
-    private static FluidSweepResult drain(FiniteFluidService fluids, FluidSweepRequest request) {
-        SweepPlanner.Search search = SweepPlanner.search(request.level(), request.origin(), request.fluid(), request.cursor(),
-                FluidCompatModulesConfig.SWEEP_REACH.get(), FluidCompatModulesConfig.SWEEP_SCAN_CELLS_PER_CALL.get());
-        BlockPos start = search.start();
-        if (start == null) {
+    private static FluidSweepResult drain(FiniteFluidService fluids, FluidSweepRequest request, Fluid requestedFluid) {
+        int reach = FluidCompatModulesConfig.SWEEP_REACH.get();
+        int scanBudget = FluidCompatModulesConfig.SWEEP_SCAN_CELLS_PER_CALL.get();
+        SweepPlanner.Search<Fluid> search = SweepPlanner.search(
+                request.level(),
+                request.origin(),
+                requestedFluid,
+                request.excludeNonLiquidBlocks(),
+                fluids,
+                request.cursor(),
+                reach,
+                scanBudget);
+        if (!search.found()) {
             return FluidSweepResult.of(search.passComplete() ? Status.NOTHING_FOUND : Status.SEARCHING);
         }
-        FluidIntakeRequest intake = new FluidIntakeRequest(request.level(), request.machinePos(), request.machineId(),
-                request.fluid(), request.maxLevels(), List.of(start));
+
+        FluidSweepResult outcome = executeDrain(fluids, request, search);
+        if (outcome.drained() || outcome.status() == Status.UNMANAGED) {
+            return outcome;
+        }
+
+        // if an immediate seed cell turned out undrainable, fall through to ring scan instead of deadlocking
+        if (!search.fromRing() && request.cursor() != null) {
+            SweepPlanner.Search<Fluid> ringSearch = SweepPlanner.searchRingOnly(
+                    request.level(),
+                    request.origin(),
+                    requestedFluid,
+                    request.excludeNonLiquidBlocks(),
+                    fluids,
+                    request.cursor(),
+                    reach,
+                    scanBudget);
+            if (!ringSearch.found()) {
+                return FluidSweepResult.of(ringSearch.passComplete() ? Status.NOTHING_FOUND : Status.SEARCHING);
+            }
+            return executeDrain(fluids, request, ringSearch);
+        }
+        return outcome;
+    }
+
+    private static FluidSweepResult executeDrain(
+            FiniteFluidService fluids,
+            FluidSweepRequest request,
+            SweepPlanner.Search<Fluid> search) {
+        BlockPos start = search.toBlockPos();
+        Fluid matchedFluid = search.fluid();
+        FluidIntakeRequest intake = new FluidIntakeRequest(
+                request.level(),
+                request.machinePos(),
+                request.machineId(),
+                matchedFluid,
+                request.maxLevels(),
+                List.of(start));
         FluidIntakeResult result = fluids.requestIntake(intake);
         if (!result.managed()) {
             return FluidSweepResult.of(Status.UNMANAGED);
         }
-        // Never report more than was asked for, whatever a backend or a listener did
-        int drained = Math.max(0, Math.min(result.drainedLevels(), request.maxLevels()));
-        return drained > 0 ? new FluidSweepResult(Status.DRAINED, drained) : FluidSweepResult.of(Status.NOTHING_FOUND);
+
+        int drained = Math.max(0, result.drainedLevels());
+        if (drained > 0) {
+            // revisit this ring slot next call only when strict progress was made and fluid remains there
+            if (search.fromRing()
+                    && request.cursor() != null
+                    && ThinFluidPolicy.liquidLevelsAt(request.level(), start, matchedFluid) > 0) {
+                request.cursor().advanceTo(search.foundIndex());
+            }
+            return FluidSweepResult.drained(drained, matchedFluid, start);
+        }
+
+        // undrainable cell: cursor already advanced; keep scanning rather than triggering backoff mid-pass
+        if (search.fromRing() && request.cursor() != null && request.cursor().nextOffset() > 0) {
+            return FluidSweepResult.of(Status.SEARCHING);
+        }
+        return FluidSweepResult.of(Status.NOTHING_FOUND);
     }
 
     private static SweepGovernor.Settings readSettings() {
@@ -103,11 +157,18 @@ public final class FluidSweepServiceImpl implements FluidSweepService {
         if (event == SweepGovernor.WindowEvent.NONE) {
             return;
         }
-        String reason = event == SweepGovernor.WindowEvent.TRIPPED_COST
-                ? "sweeping used " + Math.round(GOVERNOR.lastTripAverageMicros()) + " microseconds per tick on average"
-                : "the server tick time was above " + settings.emergencyMspt() + " ms while sweeps were running";
-        FluidCompatLog.warn("[sweep] guard stopped leftover-fluid sweeping for {} seconds because {} (stop {} of {}{})",
-                settings.tripCooldownTicks() / TICKS_PER_SECOND, reason, GOVERNOR.tripCount(), settings.maxTripsPerSession(),
-                GOVERNOR.isPermanentlyOff() ? ", sweeping stays off until the server restarts" : "");
+        int cooldownSeconds = settings.tripCooldownTicks() / TICKS_PER_SECOND;
+        if (event == SweepGovernor.WindowEvent.TRIPPED_COST) {
+            FluidCompatLog.warn("[sweep] guard stopped leftover-fluid sweeping for {} seconds (avg {} us/tick, stop {} of {}{})",
+                    cooldownSeconds,
+                    Math.round(GOVERNOR.lastTripAverageMicros()),
+                    GOVERNOR.tripCount(),
+                    settings.maxTripsPerSession(),
+                    GOVERNOR.isPermanentlyOff() ? ", off until restart" : "");
+        } else {
+            FluidCompatLog.warn("[sweep] guard paused leftover-fluid sweeping for {} seconds (server MSPT > {} ms, auto-resumes after cooldown)",
+                    cooldownSeconds,
+                    settings.emergencyMspt());
+        }
     }
 }

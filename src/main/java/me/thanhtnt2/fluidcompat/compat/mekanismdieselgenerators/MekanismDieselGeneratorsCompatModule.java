@@ -1,24 +1,21 @@
 package me.thanhtnt2.fluidcompat.compat.mekanismdieselgenerators;
 
 import me.thanhtnt2.fluidcompat.api.compat.CompatModule;
+import me.thanhtnt2.fluidcompat.api.compat.PumpProbeRegistry;
 import me.thanhtnt2.fluidcompat.compat.CompatMixinState;
+import me.thanhtnt2.fluidcompat.compat.common.PipeBlockMatcher;
 import me.thanhtnt2.fluidcompat.compat.mekanismdieselgenerators.mixin.MekanismDieselGeneratorsMixinPlugin;
-import me.thanhtnt2.fluidcompat.config.FluidCompatModulesConfig;
 import me.thanhtnt2.fluidcompat.logging.FluidCompatLog;
+import net.minecraft.world.level.material.Fluids;
 import net.neoforged.fml.ModList;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.server.ServerStartingEvent;
 
-/**
- * Mekanism Diesel Generators. Its only machines that take water from the world are the Shaft Pump and the Inline Pump,
- * which exist when Create is installed: they drain the world instead of making water. The Oil Pumpjack draws from
- * underground deposits, and the cooling tower, digester and pipes only handle fluid inside their own tanks.
- * The hook is a mixin, see {@code mixin.impl}; the rules live in {@link MdgPumpBridge}.
- */
 public final class MekanismDieselGeneratorsCompatModule implements CompatModule {
 
     public static final String ID = MekanismDieselGeneratorsMixinPlugin.MODULE_ID;
-    private static final String PUMP_CLASS = "com.jambonbeurre78.mdg.compat.create.AuxDriveBlockEntity";
+    public static final String LIFT_ID = MekanismDieselGeneratorsMixinPlugin.LIFT_MODULE_ID;
+    public static final String PUMP_CLASS = "com.jambonbeurre78.mdg.compat.create.AuxDriveBlockEntity";
+    public static final String CONTROLLER_CLASS = "com.jambonbeurre78.mdg.process.ProcessControllerBlockEntity";
+    public static final String PIPE_CLASS = "com.jambonbeurre78.mdg.pipe.FluidPipeBlock";
 
     @Override
     public String id() {
@@ -32,36 +29,42 @@ public final class MekanismDieselGeneratorsCompatModule implements CompatModule 
 
     @Override
     public String displayName() {
-        return "Mekanism Diesel Generators (Shaft Pump, Inline Pump)";
+        return "Mekanism Diesel Generators (AuxDrive Pumps, Offshore Lift Pump)";
+    }
+
+    @Override
+    public void contributePipes() {
+        PipeBlockMatcher.addModuleClassName(PIPE_CLASS);
     }
 
     @Override
     public void initialize() {
+        PumpProbeRegistry.register(LIFT_ID, MdgLiftPumpBridge::isLiftPumpBlockEntity, be -> Fluids.WATER);
+        loadClass(CONTROLLER_CLASS);
+        if (CompatMixinState.isApplied(LIFT_ID)) {
+            FluidCompatLog.info("[mekanism_diesel_generators] OFS_LIFT_PUMP finite hook active");
+        } else {
+            FluidCompatLog.warn("[mekanism_diesel_generators] OFS_LIFT_PUMP hook is NOT applied");
+        }
+
         if (!ModList.get().isLoaded("create")) {
-            FluidCompatLog.info("[mekanism_diesel_generators] Create is not installed, so there are no pumps that take water from the world");
+            FluidCompatLog.info("[mekanism_diesel_generators] Create not installed; AuxDrive pumps skipped");
             return;
         }
-        if (!FluidCompatModulesConfig.MDG_PUMPS_ENABLED.get()) {
-            FluidCompatLog.info("[mekanism_diesel_generators] pump hook disabled in config");
-            return;
-        }
-        // The breaker and the per-pump remainders are static, so each server start begins with a clean state
-        NeoForge.EVENT_BUS.addListener((ServerStartingEvent event) -> MdgPumpBridge.resetForNewServer());
-        ensurePumpClassIsLoaded();
+        PumpProbeRegistry.registerClassName(ID, PUMP_CLASS, Fluids.WATER);
+        loadClass(PUMP_CLASS);
         if (CompatMixinState.isApplied(ID)) {
-            FluidCompatLog.info("[mekanism_diesel_generators] Shaft Pump and Inline Pump hook active");
-            return;
+            FluidCompatLog.info("[mekanism_diesel_generators] Shaft / Inline / End-Suction Pump hook active");
+        } else {
+            FluidCompatLog.warn("[mekanism_diesel_generators] AuxDrive pump hook is NOT applied");
         }
-        FluidCompatLog.warn("[mekanism_diesel_generators] pump hook is NOT applied; the Shaft Pump and Inline Pump keep making endless water");
     }
 
-    // The mixin plugin is only asked when the pump class is loaded. Loading it here (without running any of its code)
-    // makes sure the verdict is known before it is reported, whatever order the other mod registered things in.
-    private static void ensurePumpClassIsLoaded() {
+    private static void loadClass(String className) {
         try {
-            Class.forName(PUMP_CLASS, false, MekanismDieselGeneratorsCompatModule.class.getClassLoader());
+            Class.forName(className, false, MekanismDieselGeneratorsCompatModule.class.getClassLoader());
         } catch (ClassNotFoundException | LinkageError error) {
-            FluidCompatLog.warn("[mekanism_diesel_generators] could not load the pump class: {}", error.toString());
+            FluidCompatLog.warn("[mekanism_diesel_generators] could not load " + className + ": " + error);
         }
     }
 }

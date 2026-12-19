@@ -1,21 +1,22 @@
 {
   "replace": false,
   "values": [
-    {
-      "id": "mekanism:electric_pump",
-      "required": false
-    },
-    {
-      "id": "mekanismelements:seawater_pump",
-      "required": false
-    },
-    {
-      "id": "pneumaticcraft:liquid_hopper",
-      "required": false
-    },
-    {
-      "id": "pneumaticcraft:gas_lift",
-      "required": false
-    }
+    { "id": "mekanism:electric_pump", "required": false },
+    { "id": "mekanismelements:seawater_pump", "required": false },
+    { "id": "pneumaticcraft:liquid_hopper", "required": false },
+    { "id": "pneumaticcraft:gas_lift", "required": false },
+    { "id": "ad_astra:water_pump", "required": false },
+    { "id": "mekanismdieselgenerators:shaft_pump", "required": false },
+    { "id": "mekanismdieselgenerators:inline_pump", "required": false },
+    { "id": "mekanismdieselgenerators:end_suction_pump", "required": false },
+    { "id": "mekanismdieselgenerators:ofs_lift_pump_ofs_lift_pump", "required": false },
+    { "id": "gtceu:lv_pump", "required": false },
+    { "id": "gtceu:mv_pump", "required": false },
+    { "id": "gtceu:hv_pump", "required": false },
+    { "id": "gtceu:ev_pump", "required": false },
+    { "id": "enderio:drain", "required": false },
+    { "id": "enderio:niard", "required": false },
+    { "id": "alexscaves:drain", "required": false },
+    { "id": "immersiveengineering:fluid_pump", "required": false }
   ]
 }

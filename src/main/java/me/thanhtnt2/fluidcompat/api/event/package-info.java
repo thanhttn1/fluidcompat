@@ -1,5 +1,2 @@
-/**
- * Events posted on {@code NeoForge.EVENT_BUS} around every fluid intake. Part of the public API, stable within 2.x:
- * see {@link me.thanhtnt2.fluidcompat.api}.
- */
+// NeoForge.EVENT_BUS fluid intake events (API v2).
 package me.thanhtnt2.fluidcompat.api.event;

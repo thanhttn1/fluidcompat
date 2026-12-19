@@ -9,14 +9,6 @@ import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Bytecode check for the Seawater Pump thin water hook.
- *
- * <p>In Mekanism Elements 3.0.19 the pump's {@code onUpdateServer()Z} decides whether it may run with one chain: the
- * biome must be an ocean, the cell below must satisfy {@code FluidState.isSource()} and its {@code getType()} must be
- * {@code Fluids.WATER}. The hook answers those two questions, so it is only right while each is asked exactly once and
- * the type is still compared with {@code Fluids.WATER}. Pure ASM and pure strings: nothing here loads Minecraft.
- */
 public final class SeawaterWaterCheckShape {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FluidCompat/Mixin");
@@ -25,8 +17,20 @@ public final class SeawaterWaterCheckShape {
     private static final String UPDATE_DESCRIPTOR = "()Z";
     private static final String FLUID_STATE = "net/minecraft/world/level/material/FluidState";
     private static final String FLUIDS = "net/minecraft/world/level/material/Fluids";
+    private static final String BASIC_FLUID_TANK = "mekanism/common/capabilities/fluid/BasicFluidTank";
+    private static final String INSERT_DESCRIPTOR =
+            "(Lnet/neoforged/neoforge/fluids/FluidStack;Lmekanism/api/Action;Lmekanism/api/AutomationType;)"
+                    + "Lnet/neoforged/neoforge/fluids/FluidStack;";
 
     private SeawaterWaterCheckShape() {
+    }
+
+    public static boolean isChargeHookable(ClassNode pump) {
+        String problem = chargeProblem(pump);
+        if (problem != null) {
+            LOGGER.warn("[mekanism_elements] guard refused charge hook: {}", problem);
+        }
+        return problem == null;
     }
 
     public static boolean isThinWaterHookable(ClassNode pump) {
@@ -37,14 +41,29 @@ public final class SeawaterWaterCheckShape {
         return problem == null;
     }
 
-    /** @return what is missing, in words for the log, or null when the check chain has the expected shape */
-    public static String problem(ClassNode pump) {
-        MethodNode update = null;
-        for (MethodNode method : pump.methods) {
-            if (UPDATE_NAME.equals(method.name) && UPDATE_DESCRIPTOR.equals(method.desc)) {
-                update = method;
+    public static String chargeProblem(ClassNode pump) {
+        MethodNode update = findUpdate(pump);
+        if (update == null) {
+            return "no onUpdateServer()Z";
+        }
+        int insertCalls = 0;
+        for (AbstractInsnNode instruction : update.instructions) {
+            if (instruction instanceof MethodInsnNode call
+                    && BASIC_FLUID_TANK.equals(call.owner)
+                    && "insert".equals(call.name)
+                    && INSERT_DESCRIPTOR.equals(call.desc)) {
+                insertCalls++;
             }
         }
+        if (insertCalls != 1) {
+            return "onUpdateServer calls BasicFluidTank.insert(FluidStack, Action, AutomationType) "
+                    + insertCalls + " times, not 1";
+        }
+        return null;
+    }
+
+    public static String problem(ClassNode pump) {
+        MethodNode update = findUpdate(pump);
         if (update == null) {
             return "no onUpdateServer()Z";
         }
@@ -71,6 +90,15 @@ public final class SeawaterWaterCheckShape {
         }
         if (waterReads != 1) {
             return "onUpdateServer reads Fluids.WATER " + waterReads + " times, not once";
+        }
+        return null;
+    }
+
+    private static MethodNode findUpdate(ClassNode pump) {
+        for (MethodNode method : pump.methods) {
+            if (UPDATE_NAME.equals(method.name) && UPDATE_DESCRIPTOR.equals(method.desc)) {
+                return method;
+            }
         }
         return null;
     }

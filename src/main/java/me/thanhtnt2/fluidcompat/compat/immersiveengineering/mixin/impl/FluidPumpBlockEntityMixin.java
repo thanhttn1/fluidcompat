@@ -5,18 +5,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FluidState;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-/**
- * The only place Fluid Compat touches the Immersive Engineering Fluid Pump. The target is referenced by name so
- * Fluid Compat loads without Immersive Engineering; {@code ImmersiveEngineeringMixinPlugin} decides whether this
- * applies at all.
- */
+@Pseudo
 @Mixin(targets = "blusunrize.immersiveengineering.common.blocks.metal.FluidPumpBlockEntity", remap = false)
 public class FluidPumpBlockEntityMixin {
 
-    // Three calls in two methods: the endless-gather check and the two checks of the area search
     @Redirect(
             method = {"gatherInfiniteFluidFromWorld(Lnet/minecraft/core/Direction;)V", "checkAreaTick()V"},
             at = @At(value = "INVOKE",

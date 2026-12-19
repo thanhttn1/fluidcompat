@@ -2,7 +2,6 @@ package me.thanhtnt2.fluidcompat.compat.alexscaves.mixin;
 
 import me.thanhtnt2.fluidcompat.compat.GuardedCompatMixinPlugin;
 
-/** Applies the Drain hook only if {@code DrainBlock} still has the {@code drainLogic} method the hook expects. */
 public final class AlexsCavesMixinPlugin extends GuardedCompatMixinPlugin {
 
     private static final String DRAIN_BLOCK = "com.github.alexmodguy.alexscaves.server.block.DrainBlock";

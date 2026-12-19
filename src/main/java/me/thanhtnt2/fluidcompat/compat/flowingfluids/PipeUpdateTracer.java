@@ -10,10 +10,6 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
 
-/**
- * Debug mode only: logs every block update of a pipe together with its fluid, so a pipe that flickers
- * between submerged and dry shows up as a clear sequence in logs/fluidcompat.log.
- */
 final class PipeUpdateTracer {
 
     private final Set<Block> pipes;

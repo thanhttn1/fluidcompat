@@ -3,23 +3,30 @@ package me.thanhtnt2.fluidcompat.compat.immersiveengineering.mixin.impl;
 import me.thanhtnt2.fluidcompat.compat.immersiveengineering.ThinFluidDrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Makes the pump's area search walk through thin layers of a finite fluid.
- *
- * <p>The search compares fluids with {@code ==} against the first fluid it found, so a thin layer ("flowing water")
- * never matched a source block ("water"). Both places that read a cell's fluid are changed to report the source
- * variant for thin layers of finite fluids; for everything else they answer exactly as before.
- */
+@Pseudo
 @Mixin(targets = "blusunrize.immersiveengineering.common.blocks.metal.FluidPumpBlockEntity", remap = false)
 public class FluidPumpAreaSearchMixin {
 
-    // The one FluidState.getType call in checkAreaTick: the cell the search is looking at
+    @Inject(method = "checkAreaTick()V", at = @At("HEAD"), remap = false)
+    private void fluidcompat$enterAreaSearch(CallbackInfo ci) {
+        ThinFluidDrain.enterPumpContext((BlockEntity) (Object) this, null);
+    }
+
+    @Inject(method = "checkAreaTick()V", at = @At("RETURN"), remap = false)
+    private void fluidcompat$exitAreaSearch(CallbackInfo ci) {
+        ThinFluidDrain.exitPumpContext();
+    }
+
     @Redirect(
             method = "checkAreaTick()V",
             at = @At(value = "INVOKE",
@@ -30,8 +37,6 @@ public class FluidPumpAreaSearchMixin {
         return ThinFluidDrain.normalizedType(fluidState);
     }
 
-    // The one Utils.getRelatedFluid call: the neighbour the search may step onto. That helper is just
-    // level.getFluidState(pos).getType(), which is exactly what is reproduced here (the guard checks it)
     @Redirect(
             method = "checkAreaTick()V",
             at = @At(value = "INVOKE",

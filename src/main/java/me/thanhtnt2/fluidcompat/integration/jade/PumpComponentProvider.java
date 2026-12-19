@@ -12,7 +12,6 @@ import snownee.jade.api.IBlockComponentProvider;
 import snownee.jade.api.ITooltip;
 import snownee.jade.api.config.IPluginConfig;
 
-/** Draws the finite-fluid lines in Jade's tooltip. */
 enum PumpComponentProvider implements IBlockComponentProvider {
     INSTANCE;
 

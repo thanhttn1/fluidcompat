@@ -13,17 +13,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 
-/**
- * Talks to the Fluidlogged API. Only ever loaded after confirming Fluidlogged is installed.
- *
- * <p>Fluidlogged evaluates registered addons when a server starts or data packs reload, so registering
- * during common setup is early enough. Players can still switch the addon off in Fluidlogged's own config.
- */
 final class FluidloggedAddonRegistrar {
 
     private static final ResourceLocation ADDON_ID =
             ResourceLocation.fromNamespaceAndPath(FluidCompatApi.MOD_ID, "passable_pipes");
-
     private static final int LOGGED_SAMPLE_SIZE = 60;
 
     private FluidloggedAddonRegistrar() {
@@ -56,7 +49,7 @@ final class FluidloggedAddonRegistrar {
     private static void logRegistration(List<Block> blocks, List<TagKey<Block>> tags) {
         FluidCompatLog.info("[fluidlogged] registered addon {} with {} block(s) and {} tag(s)", ADDON_ID, blocks.size(), tags.size());
         if (blocks.isEmpty()) {
-            FluidCompatLog.warn("[fluidlogged] no block matched the configured class names; pipes will keep blocking fluid");
+            FluidCompatLog.warn("[fluidlogged] no block matched configured class names");
             return;
         }
         StringBuilder sample = new StringBuilder();

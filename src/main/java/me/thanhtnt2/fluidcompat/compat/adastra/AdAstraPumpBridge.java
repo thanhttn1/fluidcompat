@@ -5,127 +5,277 @@ import java.util.List;
 import me.thanhtnt2.fluidcompat.api.FluidCompatApi;
 import me.thanhtnt2.fluidcompat.api.FluidIntakeRequest;
 import me.thanhtnt2.fluidcompat.api.FluidIntakeResult;
+import me.thanhtnt2.fluidcompat.api.accounting.FluidCreditLedger;
+import me.thanhtnt2.fluidcompat.api.sweep.FluidSweepResult;
+import me.thanhtnt2.fluidcompat.api.sweep.FluidSweepResult.Status;
 import me.thanhtnt2.fluidcompat.compat.CompatMixinState;
 import me.thanhtnt2.fluidcompat.compat.common.CompatGate;
-import me.thanhtnt2.fluidcompat.compat.enderio.ThinLayerRule;
+import me.thanhtnt2.fluidcompat.config.FluidCompatConfig;
 import me.thanhtnt2.fluidcompat.config.FluidCompatModulesConfig;
+import me.thanhtnt2.fluidcompat.config.ShortfallBehavior;
+import me.thanhtnt2.fluidcompat.core.FluidCompatAttachments;
+import me.thanhtnt2.fluidcompat.core.PumpStatistics;
+import me.thanhtnt2.fluidcompat.core.compat.CompatCircuitBreaker;
+import me.thanhtnt2.fluidcompat.core.compat.PumpSweepHelper;
+import me.thanhtnt2.fluidcompat.core.thin.ThinFluidPolicy;
 import me.thanhtnt2.fluidcompat.logging.FluidCompatLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 
-/**
- * Ad Astra's Water Pump makes water out of nothing: it only checks that there is water under it and adds a fixed
- * amount (50 mB by default) to its tank every tick, without ever taking anything from the world. While water is finite
- * that is an endless source, so the world now pays for every millibucket the pump makes, through the finite fluid
- * service and in whole levels, with {@link PaidWaterLedger} carrying the rest of a level from one tick to the next.
- *
- * <p>Two separate hooks use this class: the charge (the amount the pump adds to its tank) and the thin water check
- * (the pump only accepted a full source block, which a pump that takes water out of the world never keeps). Both fail
- * open to Ad Astra's own behaviour and log through {@code errorThrottled}.
- */
 public final class AdAstraPumpBridge {
 
     private static final String CHARGE_HOOK_ID = "ad_astra.charge";
     private static final String THIN_HOOK_ID = "ad_astra.thin_water";
-    private static final int BREAKER_LIMIT = 5;
+    private static final int MAX_SWEEP_STEPS_PER_TICK = 4;
+    private static final int[] PROBE_LAYERS = {0, -1, 1};
 
-    private static int consecutiveFailures;
-    private static boolean switchedOff;
+    private static final CompatCircuitBreaker BREAKER = CompatCircuitBreaker.create("ad_astra", 5);
 
     private AdAstraPumpBridge() {
     }
 
-    /** Server start: a pump hook that tripped in one world must not stay off in the next one. */
-    static void resetForNewServer() {
-        if (switchedOff) {
-            FluidCompatLog.info("[ad_astra] a new server started, the Water Pump hook is switched on again");
-        }
-        consecutiveFailures = 0;
-        switchedOff = false;
-    }
-
-    /**
-     * What the pump may add to its tank this tick.
-     *
-     * @param requestedMillibuckets the amount Ad Astra wanted to add
-     * @return that amount, or less when the world could not pay for all of it
-     */
-    public static long amountTheWorldPaidFor(BlockEntity pump, PaidWaterLedger ledger, long requestedMillibuckets) {
-        if (switchedOff || !isChargeEnabled() || !(pump.getLevel() instanceof ServerLevel level)) {
+    public static long amountTheWorldPaidFor(
+            BlockEntity pump,
+            FluidCreditLedger ledger,
+            PumpSweepHelper sweep,
+            long requestedMillibuckets) {
+        if (BREAKER.isTripped()
+                || requestedMillibuckets <= 0L
+                || !isChargeEnabled()
+                || !(pump.getLevel() instanceof ServerLevel level)) {
             return requestedMillibuckets;
         }
         try {
             if (CompatMixinState.markHookReached(CHARGE_HOOK_ID)) {
-                FluidCompatLog.info("[ad_astra] Water Pump hook reached for the first time at " + pump.getBlockPos().toShortString());
+                FluidCompatLog.info("[ad_astra] Water Pump hook reached for the first time at "
+                        + pump.getBlockPos().toShortString());
             }
-            long paid = charge(pump, level, ledger, requestedMillibuckets);
-            consecutiveFailures = 0;
-            return paid;
+            return charge(pump, level, ledger, sweep, requestedMillibuckets);
         } catch (RuntimeException | LinkageError error) {
-            FluidCompatLog.errorThrottled("adastra-charge", "Ad Astra Water Pump accounting failed, the pump keeps Ad Astra's own behaviour", error);
-            if (++consecutiveFailures >= BREAKER_LIMIT) {
-                switchedOff = true;
-                FluidCompatLog.warn("[ad_astra] Water Pump hook switched off after {} failures in a row", consecutiveFailures);
-            }
+            BREAKER.recordFailure("Water Pump accounting failed at " + pump.getBlockPos().toShortString(), error);
             return requestedMillibuckets;
         }
     }
 
-    private static long charge(BlockEntity pump, ServerLevel level, PaidWaterLedger ledger, long requested) {
-        BlockPos below = pump.getBlockPos().below();
+    private static long charge(
+            BlockEntity pump,
+            ServerLevel level,
+            FluidCreditLedger ledger,
+            PumpSweepHelper sweep,
+            long requested) {
+        long gameTime = level.getGameTime();
+        PumpStatistics stats = pump.getData(FluidCompatAttachments.PUMP_STATISTICS.get());
+        if (stats.isCoolingDown(gameTime, FluidCompatConfig.MIN_TICKS_BETWEEN_INTAKES.get())) {
+            return 0L;
+        }
+
+        BlockPos pumpPos = pump.getBlockPos();
+        BlockPos below = pumpPos.below();
         AdAstraPumpAccess access = AdAstraPumpAccess.of(pump);
         long room = access == null ? Long.MAX_VALUE : access.roomOf(pump);
         ResourceLocation machineId = machineId(pump);
-        return ledger.settle(requested, room, levels -> payFromWorld(level, below, machineId, levels));
+        int drainPercent = FluidCompatConfig.DRAIN_PERCENT.get();
+        boolean allowThin = isThinWaterEnabled();
+        boolean allowSweep = allowThin && FluidCompatModulesConfig.SWEEP_ENABLED.get();
+
+        List<BlockPos> directSources = ThinFluidPolicy.isPumpableFluidCell(level, below, Fluids.WATER, allowThin)
+                ? List.of(below.immutable())
+                : List.of();
+
+        int[] totalDrained = {0};
+        boolean[] unmanaged = {false};
+
+        long granted = ledger.settle(
+                requested,
+                room,
+                drainPercent,
+                ShortfallBehavior.SCALE_DOWN,
+                null,
+                levels -> drainLevels(
+                        level, pumpPos, below, machineId, directSources, allowSweep, sweep, levels, totalDrained, unmanaged));
+
+        if (unmanaged[0]) {
+            return requested;
+        }
+
+        long wanted = Math.min(requested, room);
+        FluidCompatAttachments.recordIntake(pump, totalDrained[0], granted >= wanted, gameTime);
+        return granted;
     }
 
-    private static int payFromWorld(ServerLevel level, BlockPos below, ResourceLocation machineId, int levels) {
-        FluidIntakeResult result = FluidCompatApi.service().requestIntake(
-                new FluidIntakeRequest(level, below, machineId, Fluids.WATER, levels, List.of(below.immutable())));
-        // An unmanaged fluid means water is not finite here: then Ad Astra's own behaviour is exactly what is wanted
-        return result.managed() ? Math.max(0, result.drainedLevels()) : levels;
+    private static int drainLevels(
+            ServerLevel level,
+            BlockPos pumpPos,
+            BlockPos below,
+            ResourceLocation machineId,
+            List<BlockPos> directSources,
+            boolean allowSweep,
+            PumpSweepHelper sweep,
+            int maxLevels,
+            int[] totalDrained,
+            boolean[] unmanaged) {
+        if (!allowSweep) {
+            if (directSources.isEmpty()) {
+                return 0;
+            }
+            FluidIntakeResult direct = FluidCompatApi.service().requestIntake(
+                    new FluidIntakeRequest(level, pumpPos, machineId, Fluids.WATER, maxLevels, directSources));
+            if (!direct.managed()) {
+                unmanaged[0] = true;
+                return maxLevels;
+            }
+            int drained = Math.max(0, direct.drainedLevels());
+            totalDrained[0] += drained;
+            return drained;
+        }
+
+        FluidSweepResult result = sweep.drainDirectThenSweep(
+                level, pumpPos, machineId, Fluids.WATER, maxLevels, directSources, below);
+        if (result.status() == Status.UNMANAGED) {
+            unmanaged[0] = true;
+            return maxLevels;
+        }
+        int drained = result.drainedLevels();
+        if (drained == 0 && result.status() == Status.SEARCHING && directSources.isEmpty()) {
+            for (int step = 1; step < MAX_SWEEP_STEPS_PER_TICK && result.status() == Status.SEARCHING; step++) {
+                result = sweep.sweep(level, pumpPos, machineId, Fluids.WATER, maxLevels, below);
+                if (result.status() == Status.UNMANAGED) {
+                    unmanaged[0] = true;
+                    return maxLevels;
+                }
+                if (result.drained()) {
+                    drained = result.drainedLevels();
+                    break;
+                }
+            }
+        }
+        totalDrained[0] += drained;
+        return drained;
     }
 
-    /** What the pump's "is there water under me?" question gets: thin Flowing Fluids water counts too. */
-    public static boolean isWaterForPump(FluidState state, Fluid expected) {
-        if (state.is(expected)) {
-            return true;
+    // pre-check in canPump() so pump() doesn't burn 20 FE/t on dry cells or waterlogged pipes
+    public static boolean canPumpWater(
+            BlockEntity pump, FluidState state, Fluid expected, boolean probeDue, boolean cachedSweepFound) {
+        if (expected != Fluids.WATER
+                || BREAKER.isTripped()
+                || !isChargeEnabled()
+                || !(pump.getLevel() instanceof ServerLevel level)) {
+            return state.is(expected);
         }
         try {
-            if (expected != Fluids.WATER || state.getType() != Fluids.FLOWING_WATER || !isThinWaterEnabled()) {
+            long gameTime = level.getGameTime();
+            PumpStatistics stats = pump.getData(FluidCompatAttachments.PUMP_STATISTICS.get());
+            if (stats.isCoolingDown(gameTime, FluidCompatConfig.MIN_TICKS_BETWEEN_INTAKES.get())) {
                 return false;
             }
-            if (!ThinLayerRule.isUsableLayer(state.getAmount())) {
+
+            BlockPos below = pump.getBlockPos().below();
+            if (!level.hasChunkAt(below)) {
                 return false;
             }
-            if (CompatMixinState.markHookReached(THIN_HOOK_ID)) {
-                FluidCompatLog.info("[ad_astra] Water Pump kept running on a thin water layer for the first time");
+            BlockState belowState = level.getBlockState(below);
+            boolean allowThin = isThinWaterEnabled();
+            if (ThinFluidPolicy.isLiquidBlockCell(belowState)) {
+                if (state.is(Fluids.WATER)) {
+                    return true;
+                }
+                if (allowThin && ThinFluidPolicy.isThinState(state, Fluids.WATER)) {
+                    markThinUsed();
+                    return true;
+                }
+                return false;
             }
-            return true;
+
+            int drainPercent = FluidCompatConfig.DRAIN_PERCENT.get();
+            if (pump instanceof AdAstraPumpStateAccess access && access.fluidcompat$hasCredit(drainPercent)) {
+                return true;
+            }
+            if (allowThin && FluidCompatModulesConfig.SWEEP_ENABLED.get()) {
+                if (!probeDue) {
+                    return cachedSweepFound;
+                }
+                int reach = Math.min(FluidCompatModulesConfig.SWEEP_REACH.get(), 12);
+                if (hasWaterInReach(level, below, reach)) {
+                    markThinUsed();
+                    return true;
+                }
+            }
+            return false;
         } catch (RuntimeException | LinkageError error) {
             FluidCompatLog.errorThrottled("adastra-thin", "Ad Astra Water Pump thin water check failed", error);
-            return false;
+            return state.is(expected);
         }
     }
 
-    private static boolean isChargeEnabled() {
+    public static boolean isLiquidBelow(BlockEntity pump) {
+        if (!(pump.getLevel() instanceof ServerLevel level)) {
+            return false;
+        }
+        BlockPos below = pump.getBlockPos().below();
+        return level.hasChunkAt(below) && ThinFluidPolicy.isLiquidBlockCell(level.getBlockState(below));
+    }
+
+    public static boolean isCoolingDown(BlockEntity pump) {
+        if (!(pump.getLevel() instanceof ServerLevel level)) {
+            return false;
+        }
+        PumpStatistics stats = pump.getData(FluidCompatAttachments.PUMP_STATISTICS.get());
+        return stats.isCoolingDown(level.getGameTime(), FluidCompatConfig.MIN_TICKS_BETWEEN_INTAKES.get());
+    }
+
+    public static boolean isChargeEnabled() {
         try {
-            return FluidCompatApi.isReady() && CompatGate.masterEnabled() && FluidCompatModulesConfig.ADASTRA_PUMP_ENABLED.get()
+            return FluidCompatApi.isReady()
+                    && CompatGate.masterEnabled()
+                    && FluidCompatModulesConfig.ADASTRA_PUMP_ENABLED.get()
                     && FluidCompatApi.service().isFinite(Fluids.WATER);
         } catch (RuntimeException | LinkageError error) {
             return false;
         }
     }
 
-    // The thin water hook only helps while the world pays: with the charge off the pump would run on thin water for free
     private static boolean isThinWaterEnabled() {
-        return isChargeEnabled() && !switchedOff && FluidCompatModulesConfig.ADASTRA_PUMP_DRAIN_THIN_WATER.get();
+        return isChargeEnabled() && !BREAKER.isTripped() && FluidCompatModulesConfig.ADASTRA_PUMP_DRAIN_THIN_WATER.get();
+    }
+
+    private static boolean hasWaterInReach(ServerLevel level, BlockPos origin, int reach) {
+        if (reach <= 0) {
+            return false;
+        }
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        int ox = origin.getX();
+        int oy = origin.getY();
+        int oz = origin.getZ();
+        int r2 = reach * reach;
+        for (int r = 0; r <= reach; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r || dx * dx + dz * dz > r2) {
+                        continue;
+                    }
+                    for (int dy : PROBE_LAYERS) {
+                        cursor.set(ox + dx, oy + dy, oz + dz);
+                        if (ThinFluidPolicy.liquidLevelsAt(level, cursor, Fluids.WATER) > 0) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void markThinUsed() {
+        if (CompatMixinState.markHookReached(THIN_HOOK_ID)) {
+            FluidCompatLog.info("[ad_astra] Water Pump kept running on thin/swept water for the first time");
+        }
     }
 
     private static ResourceLocation machineId(BlockEntity pump) {

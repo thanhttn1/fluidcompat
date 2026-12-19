@@ -15,26 +15,38 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 
-/**
- * Resolves the pipe-like blocks from the shared config list (class names, ids and tags).
- * Matching by class name covers a whole pipe family without hard-coded ids or links to the pipe mods.
- */
 public final class PipeBlockMatcher {
 
-    // Class names that compat modules add themselves, next to the user's list: the user's config list is never touched,
-    // so an existing config file does not need to learn about a new mod
     private static final Set<String> MODULE_CLASS_NAMES = ConcurrentHashMap.newKeySet();
+    private static final Set<ResourceLocation> MODULE_BLOCK_IDS = ConcurrentHashMap.newKeySet();
+    private static final Set<TagKey<Block>> MODULE_TAGS = ConcurrentHashMap.newKeySet();
 
     private PipeBlockMatcher() {
     }
 
-    /** For compat modules: also treat blocks of this class (or a subclass) as pipes. Call before the pipes module starts. */
     public static void addModuleClassName(String className) {
-        MODULE_CLASS_NAMES.add(className);
+        if (className != null && !className.isBlank()) {
+            MODULE_CLASS_NAMES.add(className.trim());
+        }
     }
 
-    /** Must run after all registries are filled, which is true from common setup onwards. */
+    public static void addModuleBlockId(ResourceLocation blockId) {
+        if (blockId != null) {
+            MODULE_BLOCK_IDS.add(blockId);
+        }
+    }
+
+    public static void addModuleTag(TagKey<Block> tag) {
+        if (tag != null) {
+            MODULE_TAGS.add(tag);
+        }
+    }
+
     public static List<Block> collectBlocks() {
+        return List.copyOf(collectBlockSet());
+    }
+
+    public static Set<Block> collectBlockSet() {
         Set<String> classNames = new HashSet<>(FluidCompatModulesConfig.FLUIDLOGGED_BLOCK_CLASSES.get());
         classNames.addAll(MODULE_CLASS_NAMES);
         Set<Block> matched = new LinkedHashSet<>();
@@ -43,15 +55,35 @@ public final class PipeBlockMatcher {
                 matched.add(block);
             }
         }
+        for (ResourceLocation id : MODULE_BLOCK_IDS) {
+            BuiltInRegistries.BLOCK.getOptional(id)
+                    .filter(block -> !ExternalHandledBlocks.isHandledElsewhere(block))
+                    .ifPresent(matched::add);
+        }
         for (String entry : FluidCompatModulesConfig.FLUIDLOGGED_EXTRA_BLOCKS.get()) {
             addBlockEntry(entry, matched);
         }
-        return List.copyOf(matched);
+        return Set.copyOf(matched);
+    }
+
+    public static boolean matchesConfiguredClass(Block block) {
+        if (ExternalHandledBlocks.isHandledElsewhere(block)) {
+            return false;
+        }
+        List<? extends String> configured = FluidCompatModulesConfig.FLUIDLOGGED_BLOCK_CLASSES.get();
+        for (Class<?> current = block.getClass(); current != null; current = current.getSuperclass()) {
+            String name = current.getName();
+            if (MODULE_CLASS_NAMES.contains(name) || configured.contains(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static List<TagKey<Block>> collectTags() {
-        List<TagKey<Block>> tags = new ArrayList<>();
+        Set<TagKey<Block>> tags = new LinkedHashSet<>();
         tags.add(FluidCompatModulesTags.FLUID_PASSABLE_BLOCKS);
+        tags.addAll(MODULE_TAGS);
         for (String entry : FluidCompatModulesConfig.FLUIDLOGGED_EXTRA_BLOCKS.get()) {
             if (!entry.startsWith("#")) {
                 continue;
@@ -61,7 +93,7 @@ public final class PipeBlockMatcher {
                 tags.add(TagKey.create(Registries.BLOCK, id));
             }
         }
-        return tags;
+        return new ArrayList<>(tags);
     }
 
     private static boolean isInstanceOfAnyNamedClass(Class<?> type, Set<String> classNames) {
@@ -79,7 +111,9 @@ public final class PipeBlockMatcher {
         }
         ResourceLocation id = ResourceLocation.tryParse(entry.trim());
         if (id != null) {
-            BuiltInRegistries.BLOCK.getOptional(id).filter(block -> !ExternalHandledBlocks.isHandledElsewhere(block)).ifPresent(target::add);
+            BuiltInRegistries.BLOCK.getOptional(id)
+                    .filter(block -> !ExternalHandledBlocks.isHandledElsewhere(block))
+                    .ifPresent(target::add);
         }
     }
 }

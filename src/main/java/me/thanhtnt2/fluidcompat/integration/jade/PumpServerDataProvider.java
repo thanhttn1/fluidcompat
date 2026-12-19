@@ -1,28 +1,34 @@
 package me.thanhtnt2.fluidcompat.integration.jade;
 
 import me.thanhtnt2.fluidcompat.api.FluidCompatApi;
+import me.thanhtnt2.fluidcompat.api.compat.PumpProbeRegistry;
 import me.thanhtnt2.fluidcompat.core.FluidCompatAttachments;
 import me.thanhtnt2.fluidcompat.core.PumpStatistics;
-import me.thanhtnt2.fluidcompat.compat.modernindustrialization.MiPumpTargeting;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
 import snownee.jade.api.BlockAccessor;
 import snownee.jade.api.IServerDataProvider;
 
-/** Sends finite-fluid information about a pump to the client that is looking at it. */
 enum PumpServerDataProvider implements IServerDataProvider<BlockAccessor> {
     INSTANCE;
 
     @Override
     public void appendServerData(CompoundTag data, BlockAccessor accessor) {
         BlockEntity pump = accessor.getBlockEntity();
-        if (!MiPumpTargeting.isWaterPump(pump) || !FluidCompatApi.isReady()) {
+        if (pump == null || !FluidCompatApi.isReady()) {
             return;
         }
-        data.putBoolean(PumpJadeKeys.FINITE, FluidCompatApi.service().isFinite(Fluids.WATER));
-        if (!pump.hasData(FluidCompatAttachments.PUMP_STATISTICS.get())) {
+        PumpProbeRegistry.PumpProbe probe = PumpProbeRegistry.find(pump);
+        boolean hasStats = pump.hasData(FluidCompatAttachments.PUMP_STATISTICS.get());
+        if (probe == null && !hasStats) {
+            return;
+        }
+        Fluid fluid = probe != null ? probe.displayFluid(pump) : Fluids.WATER;
+        data.putBoolean(PumpJadeKeys.FINITE, FluidCompatApi.service().isFinite(fluid));
+        if (!hasStats) {
             return;
         }
         PumpStatistics statistics = pump.getData(FluidCompatAttachments.PUMP_STATISTICS.get());
@@ -32,8 +38,8 @@ enum PumpServerDataProvider implements IServerDataProvider<BlockAccessor> {
 
     @Override
     public boolean shouldRequestData(BlockAccessor accessor) {
-        // Cheap client-side filter so Jade does not query the server for every hovered block
-        return MiPumpTargeting.isWaterPump(accessor.getBlockEntity());
+        BlockEntity be = accessor.getBlockEntity();
+        return be != null && (PumpProbeRegistry.isPump(be) || be.hasData(FluidCompatAttachments.PUMP_STATISTICS.get()));
     }
 
     @Override

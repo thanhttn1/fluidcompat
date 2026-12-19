@@ -2,18 +2,11 @@ package me.thanhtnt2.fluidcompat.core.sweep;
 
 import java.util.Arrays;
 
-/**
- * Horizontal offsets of a disc around a machine, nearest first, shared by every machine. This is what replaces a
- * per-machine flood fill: a search is just "the next few entries of this table", so it needs no queue and no visited
- * set, and the only thing a machine keeps is an int cursor.
- *
- * <p>The four horizontal neighbours and the centre are left out because the sweep always checks those first.
- * Pure arithmetic, no Minecraft types. The table for the current reach is built once and rebuilt only if the config
- * changes; its size is at most about 3.2 thousand entries for the largest allowed reach.
- */
 final class ReachTable {
 
-    private static volatile ReachTable current = build(0);
+    private static final int MAX_REACH = 63;
+    private static final ReachTable EMPTY = new ReachTable(0, new byte[0], new byte[0]);
+    private static volatile ReachTable current = EMPTY;
 
     private final int reach;
     private final byte[] dx;
@@ -26,12 +19,20 @@ final class ReachTable {
     }
 
     static ReachTable forReach(int reach) {
+        int clamped = Math.max(0, Math.min(reach, MAX_REACH));
+        if (clamped <= 1) {
+            return EMPTY;
+        }
         ReachTable table = current;
-        if (table.reach != reach) {
-            table = build(reach);
+        if (table.reach != clamped) {
+            table = build(clamped);
             current = table;
         }
         return table;
+    }
+
+    int reach() {
+        return reach;
     }
 
     int size() {
@@ -56,7 +57,7 @@ final class ReachTable {
                 if (squared > reach * reach || Math.abs(x) + Math.abs(z) <= 1) {
                     continue;
                 }
-                // Distance in the high bits so one sort orders by distance; the offsets ride along in the low bits
+                // pack distance in high bits so one sort orders nearest-first
                 keyed[count++] = ((long) squared << 16) | ((x + 64L) << 8) | (z + 64L);
             }
         }

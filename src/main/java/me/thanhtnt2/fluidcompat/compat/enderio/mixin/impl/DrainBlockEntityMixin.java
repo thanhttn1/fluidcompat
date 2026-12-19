@@ -1,8 +1,8 @@
 package me.thanhtnt2.fluidcompat.compat.enderio.mixin.impl;
 
-import me.thanhtnt2.fluidcompat.compat.CompatMixinState;
+import me.thanhtnt2.fluidcompat.compat.enderio.EnderIoDrainState;
 import me.thanhtnt2.fluidcompat.compat.enderio.EnderIoThinLayer;
-import me.thanhtnt2.fluidcompat.logging.FluidCompatLog;
+import me.thanhtnt2.fluidcompat.core.thin.ThinFluidPolicy;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -16,79 +16,122 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Lets the Ender IO Drain take thin Flowing Fluids layers, see {@link EnderIoThinLayer}.
- *
- * <p>The five injectors work as ONE change: if only some of them applied, a layer would be accepted as a source and
- * then removed or paid the Drain's own way, which creates fluid. So they keep Mixin's default {@code require = 1}
- * (the plugin has already checked every target in the bytecode), and the whole mixin is all or nothing. A failed
- * injector is a loud log line and a skipped mixin, never a silent half hook.
- *
- * <p>Mojang names at runtime on NeoForge 1.21.1, so nothing here needs remapping.
- */
 @Pseudo
 @Mixin(targets = "com.enderio.enderio.content.machines.drain.DrainBlockEntity", remap = false)
 public class DrainBlockEntityMixin {
 
-    private static final String HOOK_ID = "enderio.drain";
-
-    /** Millibuckets the world paid for the layer taken in the current step; -1 when the step has nothing to correct. */
     @Unique
     private int fluidcompat$paidMillibuckets = -1;
 
-    @Redirect(
-            method = {"isActive", "drainFluids"},
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/material/FluidState;isSource()Z", remap = false),
-            remap = false)
-    private boolean fluidcompat$isSourceForDrain(FluidState state) {
-        return EnderIoThinLayer.isSourceForDrain(state);
+    @Unique
+    private BlockState fluidcompat$scannedState;
+
+    @Unique
+    private long fluidcompat$lastDrainFluidsTick = Long.MIN_VALUE;
+
+    @Unique
+    private final EnderIoDrainState fluidcompat$drainState = new EnderIoDrainState();
+
+    @Inject(method = "drainFluids()V", at = @At("HEAD"), remap = false)
+    private void fluidcompat$markDrainActive(CallbackInfo ci) {
+        BlockEntity self = (BlockEntity) (Object) this;
+        Level level = self.getLevel();
+        if (level != null) {
+            this.fluidcompat$lastDrainFluidsTick = level.getGameTime();
+        }
+        this.fluidcompat$paidMillibuckets = -1;
+        this.fluidcompat$scannedState = null;
     }
 
     @Redirect(
-            method = {"isActive", "drainFluids"},
+            method = "drainFluids()V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;", remap = false),
+            remap = false)
+    private BlockState fluidcompat$captureScannedBlock(Level level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        this.fluidcompat$scannedState = state;
+        return state;
+    }
+
+    @Redirect(
+            method = "isActive()Z",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/material/FluidState;isSource()Z", remap = false),
+            remap = false)
+    private boolean fluidcompat$isSourceForActive(FluidState state) {
+        BlockEntity self = (BlockEntity) (Object) this;
+        Level level = self.getLevel();
+        BlockState below = level != null ? level.getBlockState(self.getBlockPos().below()) : null;
+        return EnderIoThinLayer.isSourceForDrain(state, below);
+    }
+
+    @Redirect(
+            method = "drainFluids()V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/material/FluidState;isSource()Z", remap = false),
+            remap = false)
+    private boolean fluidcompat$isSourceForDrain(FluidState state) {
+        return EnderIoThinLayer.isSourceForDrain(state, this.fluidcompat$scannedState);
+    }
+
+    @Redirect(
+            method = {"isActive()Z", "drainFluids()V"},
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/material/FluidState;getType()Lnet/minecraft/world/level/material/Fluid;", remap = false),
             remap = false)
     private Fluid fluidcompat$fluidForDrain(FluidState state) {
         return EnderIoThinLayer.fluidForDrain(state);
     }
 
-    /**
-     * The Drain's "replace this block with air". A source block gets exactly that, as before. A thin layer is taken
-     * through the finite fluid service instead (air would also be the wrong block for a layer that is not a source).
-     */
+    // ordinal 0 is state.liquid() -> Blocks.AIR; ordinal 1 (WATERLOGGED=false) stays untouched
     @Redirect(
-            method = "drainFluids",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)Z", remap = false),
+            method = "drainFluids()V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)Z", ordinal = 0, remap = false),
             remap = false)
-    private boolean fluidcompat$removeCell(Level level, BlockPos pos, BlockState replacement, int flags) {
-        FluidState before = level.getFluidState(pos);
-        if (before.isSource() || before.isEmpty() || EnderIoThinLayer.fluidForDrain(before) == before.getType()) {
+    private boolean fluidcompat$removeLiquidCell(Level level, BlockPos pos, BlockState replacement, int flags) {
+        BlockState current = level.getBlockState(pos);
+        FluidState before = current.getFluidState();
+        if (!ThinFluidPolicy.isLiquidBlockCell(current) || before.isSource() || before.isEmpty()) {
             this.fluidcompat$paidMillibuckets = -1;
             return level.setBlock(pos, replacement, flags);
         }
-        if (CompatMixinState.markHookReached(HOOK_ID)) {
-            FluidCompatLog.info("[enderio] Drain took a thin layer for the first time at " + pos.toShortString());
-        }
-        this.fluidcompat$paidMillibuckets = EnderIoThinLayer.takeLayer(level, pos, fluidcompat$machineId());
+        BlockEntity self = (BlockEntity) (Object) this;
+        this.fluidcompat$paidMillibuckets = EnderIoThinLayer.takeLayer(
+                self, level, pos, fluidcompat$machineId(), this.fluidcompat$drainState);
         return true;
     }
 
-    /** The one fill that really moves fluid into the tank: for a thin layer it carries exactly what the world paid. */
     @ModifyArg(
-            method = "drainFluids",
+            method = "drainFluids()V",
             at = @At(value = "INVOKE", target = "Lcom/enderio/enderio/foundation/io/fluid/TankAccess;fill(Lcom/enderio/enderio/foundation/attachment/FluidTankUser;Lnet/neoforged/neoforge/fluids/FluidStack;Lnet/neoforged/neoforge/fluids/capability/IFluidHandler$FluidAction;)I", ordinal = 1, remap = false),
             index = 1,
             remap = false)
     private FluidStack fluidcompat$fillWhatWasPaid(FluidStack bucket) {
         int paid = this.fluidcompat$paidMillibuckets;
         this.fluidcompat$paidMillibuckets = -1;
+        FluidStack normalized = EnderIoThinLayer.normalizeStack(bucket);
         if (paid < 0) {
-            return bucket;
+            return normalized;
         }
-        return paid == 0 ? FluidStack.EMPTY : bucket.copyWithAmount(Math.min(paid, bucket.getAmount()));
+        return paid == 0 ? FluidStack.EMPTY : normalized.copyWithAmount(Math.min(paid, normalized.getAmount()));
+    }
+
+    @Inject(method = "drainFluids()V", at = @At("RETURN"), remap = false)
+    private void fluidcompat$clearDrainState(CallbackInfo ci) {
+        this.fluidcompat$paidMillibuckets = -1;
+        this.fluidcompat$scannedState = null;
+    }
+
+    @Inject(method = "serverTick()V", at = @At("TAIL"), remap = false)
+    private void fluidcompat$sweepLeftovers(CallbackInfo ci) {
+        BlockEntity self = (BlockEntity) (Object) this;
+        Level level = self.getLevel();
+        if (level == null || level.getGameTime() == this.fluidcompat$lastDrainFluidsTick) {
+            return;
+        }
+        EnderIoThinLayer.trySweepTick(self, fluidcompat$machineId(), this.fluidcompat$drainState);
     }
 
     @Unique

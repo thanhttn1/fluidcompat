@@ -1,33 +1,37 @@
 package me.thanhtnt2.fluidcompat.compat.gtceu;
 
-import me.thanhtnt2.fluidcompat.api.sweep.SweepCursor;
+import me.thanhtnt2.fluidcompat.api.accounting.FluidCreditLedger;
+import me.thanhtnt2.fluidcompat.core.compat.PumpSweepHelper;
+import me.thanhtnt2.fluidcompat.core.thin.ThinFluidPolicy;
+import net.minecraft.world.level.material.Fluid;
+import org.jetbrains.annotations.Nullable;
 
-/** What one GregTech Pump remembers between cycles: where its leftover search stopped and how long to rest when idle. */
 public final class GtPumpState {
 
-    private int idleCycles;
-    private int cyclesToSkip;
-    private final SweepCursor cursor = new SweepCursor();
+    private final PumpSweepHelper sweep = new PumpSweepHelper();
+    private final FluidCreditLedger ledger = new FluidCreditLedger();
+    private @Nullable Fluid ledgerFluid;
 
-    SweepCursor cursor() {
-        return cursor;
+    PumpSweepHelper sweep() {
+        return sweep;
     }
 
-    boolean consumeSkip() {
-        if (cyclesToSkip <= 0) {
-            return false;
+    FluidCreditLedger ledger() {
+        return ledger;
+    }
+
+    @Nullable Fluid ledgerFluid() {
+        return ledger.creditScaled() > 0L ? ledgerFluid : null;
+    }
+
+    void syncLedgerFluid(@Nullable Fluid fluid) {
+        Fluid normalized = ThinFluidPolicy.normalize(fluid);
+        if (normalized == null) {
+            return;
         }
-        cyclesToSkip--;
-        return true;
-    }
-
-    void foundWater() {
-        idleCycles = 0;
-        cyclesToSkip = 0;
-    }
-
-    void foundNothing(int maxBackoffCycles) {
-        idleCycles = Math.min(idleCycles + 1, Math.max(0, maxBackoffCycles));
-        cyclesToSkip = idleCycles;
+        if (ledgerFluid != null && !ledgerFluid.isSame(normalized)) {
+            ledger.reset();
+        }
+        ledgerFluid = normalized;
     }
 }

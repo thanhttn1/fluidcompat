@@ -6,10 +6,6 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
-/**
- * Registered from the mod constructor because registries must be filled before setup.
- * It holds no PneumaticCraft types, so registering it is safe when PneumaticCraft is absent.
- */
 public final class PneumaticAttachments {
 
     public static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES =

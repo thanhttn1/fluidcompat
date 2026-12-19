@@ -9,19 +9,19 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/**
- * The Fluid Compat switch inside the Liquid Hopper screen.
- * It copies the look of PneumaticCraft's own mode buttons: a plain 20x20 vanilla button with an item as its icon.
- */
 final class HopperPullButton extends Button {
 
     private static final int SIZE = 20;
     private static final int ICON_INSET = 2;
     private static final int DISABLED_SHADE = 0x99000000;
+    private static final Component DISABLED_CROSS =
+            Component.literal("X").withStyle(ChatFormatting.RED, ChatFormatting.BOLD);
 
     private final BlockPos hopperPos;
     private final ItemStack icon = new ItemStack(Items.WATER_BUCKET);
@@ -37,17 +37,17 @@ final class HopperPullButton extends Button {
     @Override
     public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.renderWidget(graphics, mouseX, mouseY, partialTick);
-        boolean enabled = PneumaticClientState.isEnabled(hopperPos);
+        Minecraft mc = Minecraft.getInstance();
+        ResourceKey<Level> dimension = mc.level != null ? mc.level.dimension() : null;
+        boolean enabled = PneumaticClientState.isEnabled(dimension, hopperPos);
         refreshTooltip(enabled);
         graphics.renderItem(icon, getX() + ICON_INSET, getY() + ICON_INSET);
         if (!enabled) {
             graphics.fill(getX() + 1, getY() + 1, getX() + SIZE - 1, getY() + SIZE - 1, DISABLED_SHADE);
-            Component cross = Component.literal("X").withStyle(ChatFormatting.RED, ChatFormatting.BOLD);
-            graphics.drawCenteredString(Minecraft.getInstance().font, cross, getX() + SIZE / 2, getY() + 6, 0xFFFFFF);
+            graphics.drawCenteredString(mc.font, DISABLED_CROSS, getX() + SIZE / 2, getY() + 6, 0xFFFFFF);
         }
     }
 
-    // The tooltip object is only rebuilt when the state flips, not every frame
     private void refreshTooltip(boolean enabled) {
         if (shownState != null && shownState == enabled) {
             return;

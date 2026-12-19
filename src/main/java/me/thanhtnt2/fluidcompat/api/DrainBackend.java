@@ -1,30 +1,41 @@
 package me.thanhtnt2.fluidcompat.api;
 
+import java.util.List;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.material.Fluid;
 
-/**
- * Knows how to physically remove fluid from the world.
- *
- * <p>Register implementations through {@link DrainBackendRegistry}. The backend with the highest
- * {@link #priority()} that {@linkplain #supports supports} the fluid wins, so a fluid-physics mod
- * can take over from the vanilla fallback without any mixin.
- */
 public interface DrainBackend {
 
     ResourceLocation id();
 
-    /** Higher wins. The built-in vanilla fallback uses 0, the Flowing Fluids backend uses 1000. */
     int priority();
 
     boolean supports(ServerLevel level, Fluid fluid);
 
-    /**
-     * Removes up to {@code maxLevels} fluid levels around {@code sourcePos}.
-     *
-     * @return the number of levels actually removed, between 0 and {@code maxLevels}
-     */
     int drain(ServerLevel level, BlockPos sourcePos, Fluid fluid, int maxLevels);
+
+    default boolean supportsThinLayers() {
+        return false;
+    }
+
+    default int probeAvailable(ServerLevel level, BlockPos sourcePos, Fluid fluid, int maxLevels) {
+        return 0;
+    }
+
+    default int probeAvailable(ServerLevel level, List<BlockPos> sourcePositions, Fluid fluid, int maxLevels) {
+        if (maxLevels <= 0 || sourcePositions.isEmpty()) {
+            return 0;
+        }
+        int total = 0;
+        for (BlockPos pos : sourcePositions) {
+            if (total >= maxLevels) {
+                break;
+            }
+            total += Math.max(0, probeAvailable(level, pos, fluid, maxLevels - total));
+        }
+        return Math.min(total, maxLevels);
+    }
 }

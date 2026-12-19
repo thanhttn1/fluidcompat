@@ -1,27 +1,20 @@
 package me.thanhtnt2.fluidcompat.core.backend;
 
+import java.util.List;
+
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import me.thanhtnt2.fluidcompat.api.DrainBackend;
 import me.thanhtnt2.fluidcompat.api.DrainBackendIds;
 import me.thanhtnt2.fluidcompat.api.FluidCompatApi;
+import me.thanhtnt2.fluidcompat.core.thin.ThinFluidPolicy;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.BucketPickup;
-import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 
-/**
- * Fallback for worlds without a fluid-physics mod.
- *
- * <p>Vanilla fluids have no partial source blocks, so a small request turns the source into a
- * lower flowing block and a full request removes the source entirely. Vanilla's own
- * "two sources make a new source" rule can still refill water, which is why Flowing Fluids is
- * the recommended backend.
- */
 public final class VanillaDrainBackend implements DrainBackend {
 
     private static final int PRIORITY = 0;
@@ -37,43 +30,69 @@ public final class VanillaDrainBackend implements DrainBackend {
     }
 
     @Override
+    public boolean supportsThinLayers() {
+        return false;
+    }
+
+    @Override
     public boolean supports(ServerLevel level, Fluid fluid) {
         return true;
     }
 
     @Override
     public int drain(ServerLevel level, BlockPos sourcePos, Fluid fluid, int maxLevels) {
+        if (maxLevels <= 0 || !level.hasChunkAt(sourcePos)) {
+            return 0;
+        }
+        Fluid target = ThinFluidPolicy.normalize(fluid);
         BlockState state = level.getBlockState(sourcePos);
         FluidState fluidState = state.getFluidState();
-        if (!fluidState.isSource() || !fluidState.getType().isSame(fluid)) {
+        if (!fluidState.isSource() || !ThinFluidPolicy.matchesFluid(fluidState, target)) {
             return 0;
         }
-
-        int levelsToTake = Math.min(maxLevels, FluidCompatApi.LEVELS_PER_BUCKET);
-        if (levelsToTake <= 0) {
-            return 0;
-        }
-
-        boolean partialDrain = levelsToTake < FluidCompatApi.LEVELS_PER_BUCKET;
-        if (partialDrain && state.getBlock() instanceof LiquidBlock && fluid instanceof FlowingFluid flowingFluid) {
-            return shrinkSource(level, sourcePos, flowingFluid, levelsToTake);
-        }
-        return removeWholeSource(level, sourcePos, state);
-    }
-
-    private int shrinkSource(ServerLevel level, BlockPos pos, FlowingFluid fluid, int levelsToTake) {
-        int remainingLevels = FluidCompatApi.LEVELS_PER_BUCKET - levelsToTake;
-        BlockState lowerBlock = fluid.getFlowing(remainingLevels, false).createLegacyBlock();
-        level.setBlock(pos, lowerBlock, Block.UPDATE_ALL);
-        return levelsToTake;
-    }
-
-    private int removeWholeSource(ServerLevel level, BlockPos pos, BlockState state) {
-        // BucketPickup also handles waterlogged blocks, which a plain setBlock(AIR) would destroy
         if (!(state.getBlock() instanceof BucketPickup bucketPickup)) {
             return 0;
         }
-        boolean removed = !bucketPickup.pickupBlock(null, level, pos, state).isEmpty();
+        // return full 8 levels actually removed so callers/ledgers bank excess credit instead of voiding it
+        boolean removed = !bucketPickup.pickupBlock(null, level, sourcePos, state).isEmpty();
         return removed ? FluidCompatApi.LEVELS_PER_BUCKET : 0;
+    }
+
+    @Override
+    public int probeAvailable(ServerLevel level, BlockPos sourcePos, Fluid fluid, int maxLevels) {
+        if (maxLevels <= 0 || !level.hasChunkAt(sourcePos)) {
+            return 0;
+        }
+        Fluid target = ThinFluidPolicy.normalize(fluid);
+        BlockState state = level.getBlockState(sourcePos);
+        FluidState fluidState = state.getFluidState();
+        if (!fluidState.isSource() || !ThinFluidPolicy.matchesFluid(fluidState, target)) {
+            return 0;
+        }
+        if (!(state.getBlock() instanceof BucketPickup)) {
+            return 0;
+        }
+        return Math.min(maxLevels, FluidCompatApi.LEVELS_PER_BUCKET);
+    }
+
+    @Override
+    public int probeAvailable(ServerLevel level, List<BlockPos> sourcePositions, Fluid fluid, int maxLevels) {
+        if (maxLevels <= 0 || sourcePositions.isEmpty()) {
+            return 0;
+        }
+        if (sourcePositions.size() == 1) {
+            return probeAvailable(level, sourcePositions.get(0), fluid, maxLevels);
+        }
+        LongOpenHashSet seen = new LongOpenHashSet(sourcePositions.size());
+        int total = 0;
+        for (BlockPos pos : sourcePositions) {
+            if (total >= maxLevels) {
+                break;
+            }
+            if (seen.add(pos.asLong())) {
+                total += probeAvailable(level, pos, fluid, maxLevels - total);
+            }
+        }
+        return Math.min(total, maxLevels);
     }
 }

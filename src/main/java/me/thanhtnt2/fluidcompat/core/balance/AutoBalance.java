@@ -3,15 +3,8 @@ package me.thanhtnt2.fluidcompat.core.balance;
 import me.thanhtnt2.fluidcompat.config.FluidCompatModulesConfig;
 import net.minecraft.server.MinecraftServer;
 
-/**
- * "Auto Balanced Compat": tells Fluid Compat's optional periodic work how much to back off while the server lags.
- *
- * <p>Only intervals of Fluid Compat's own housekeeping are stretched. The finite-fluid accounting
- * (drains, pump cycles) is never delayed or skipped, so no water is ever created by this class.
- */
 public final class AutoBalance {
 
-    // The factor is recomputed about once a second; between those moments it is a plain field read
     private static final long REFRESH_INTERVAL_TICKS = 20L;
     private static final double NANOS_PER_MILLI = 1_000_000.0D;
 
@@ -21,7 +14,11 @@ public final class AutoBalance {
     private AutoBalance() {
     }
 
-    /** 1 while the server keeps up, up to {@code maxSlowdown} while it does not. */
+    public static void reset() {
+        cachedSlowdown = 1;
+        refreshedAtTick = Long.MIN_VALUE;
+    }
+
     public static int slowdown(MinecraftServer server) {
         if (!FluidCompatModulesConfig.AUTO_BALANCED_ENABLED.get()) {
             return 1;
@@ -31,33 +28,38 @@ public final class AutoBalance {
         if (fresh) {
             return cachedSlowdown;
         }
-        cachedSlowdown = computeSlowdown(server);
+        int factor = computeSlowdown(averageTickMillis(server), targetMillis(), FluidCompatModulesConfig.AUTO_BALANCED_MAX_SLOWDOWN.get());
+        cachedSlowdown = factor;
         refreshedAtTick = tick;
-        return cachedSlowdown;
+        return factor;
     }
 
-    /** {@code baseTicks} stretched by the current slowdown, never below {@code baseTicks}. */
     public static int scaleTicks(MinecraftServer server, int baseTicks) {
-        long scaled = (long) baseTicks * slowdown(server);
-        return (int) Math.min(scaled, Integer.MAX_VALUE);
+        return scaleTicks(baseTicks, slowdown(server));
     }
 
-    /**
-     * Average server tick time in milliseconds, as the server itself reports it.
-     * Shared so every consumer (slowdown factor, sweep guard) reads the same number.
-     */
     public static double averageTickMillis(MinecraftServer server) {
         return server.getAverageTickTimeNanos() / NANOS_PER_MILLI;
     }
 
-    private static int computeSlowdown(MinecraftServer server) {
-        double averageMillis = averageTickMillis(server);
-        double targetMillis = targetMillis();
-        if (averageMillis <= targetMillis) {
+    static int computeSlowdown(double averageMillis, double targetMillis, int maxSlowdown) {
+        int clampedMax = Math.max(1, maxSlowdown);
+        if (!Double.isFinite(averageMillis) || !Double.isFinite(targetMillis) || targetMillis <= 0.0D || averageMillis <= targetMillis) {
             return 1;
         }
-        int factor = (int) Math.ceil(averageMillis / targetMillis);
-        return Math.min(factor, FluidCompatModulesConfig.AUTO_BALANCED_MAX_SLOWDOWN.get());
+        double ratio = Math.ceil(averageMillis / targetMillis);
+        if (ratio >= clampedMax) {
+            return clampedMax;
+        }
+        return Math.max(1, (int) ratio);
+    }
+
+    static int scaleTicks(int baseTicks, int slowdownFactor) {
+        if (baseTicks <= 0) {
+            return 0;
+        }
+        long scaled = (long) baseTicks * Math.max(1, slowdownFactor);
+        return (int) Math.min(scaled, Integer.MAX_VALUE);
     }
 
     private static double targetMillis() {

@@ -4,15 +4,17 @@ import me.thanhtnt2.fluidcompat.compat.pneumaticcraft.HopperPullSettings;
 import me.thanhtnt2.fluidcompat.compat.pneumaticcraft.PneumaticAttachments;
 import me.thanhtnt2.fluidcompat.compat.pneumaticcraft.PneumaticHopperTargeting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
-/** The two small packets behind the Liquid Hopper button. Optional on the client, so servers can run without it installed there. */
 public final class PneumaticNetwork {
 
     private static final String PROTOCOL_VERSION = "1";
@@ -38,7 +40,6 @@ public final class PneumaticNetwork {
     private static void answer(ServerPlayer player, HopperPullRequest request) {
         ServerLevel level = player.serverLevel();
         BlockPos pos = request.pos();
-        // Never trust a position sent by a client: it must be loaded, close to the player and really a Liquid Hopper
         if (!level.isLoaded(pos) || !player.canInteractWithBlock(pos, MAX_INTERACTION_DISTANCE)) {
             return;
         }
@@ -46,16 +47,21 @@ public final class PneumaticNetwork {
         if (!PneumaticHopperTargeting.isLiquidHopper(hopper)) {
             return;
         }
-        HopperPullSettings settings = hopper.getData(PneumaticAttachments.HOPPER_PULL_SETTINGS.get());
+        AttachmentType<HopperPullSettings> type = PneumaticAttachments.HOPPER_PULL_SETTINGS.get();
+        // avoid attaching default NBT on read-only GUI open
+        HopperPullSettings settings = hopper.hasData(type) ? hopper.getData(type) : HopperPullSettings.DEFAULT;
         if (request.toggle()) {
             settings = settings.withEnabled(!settings.enabled());
-            hopper.setData(PneumaticAttachments.HOPPER_PULL_SETTINGS.get(), settings);
+            hopper.setData(type, settings);
             hopper.setChanged();
         }
         PacketDistributor.sendToPlayer(player, new HopperPullState(pos, settings.enabled()));
     }
 
     private static void handleState(HopperPullState state, IPayloadContext context) {
-        context.enqueueWork(() -> PneumaticClientState.update(state.pos(), state.enabled()));
+        context.enqueueWork(() -> {
+            ResourceKey<Level> dimension = context.player() != null ? context.player().level().dimension() : null;
+            PneumaticClientState.update(dimension, state.pos(), state.enabled());
+        });
     }
 }

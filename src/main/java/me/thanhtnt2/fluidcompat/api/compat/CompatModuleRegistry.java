@@ -6,7 +6,6 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Registry of {@link CompatModule}s. Register from your mod constructor, before common setup. */
 public final class CompatModuleRegistry {
 
     private static final List<CompatModule> MODULES = new CopyOnWriteArrayList<>();
@@ -25,7 +24,6 @@ public final class CompatModuleRegistry {
         STATUSES.put(module.id(), CompatStatus.PENDING);
     }
 
-    /** Immutable view in registration order. */
     public static List<CompatModule> snapshot() {
         return List.copyOf(MODULES);
     }
@@ -34,7 +32,6 @@ public final class CompatModuleRegistry {
         return STATUSES.getOrDefault(moduleId, CompatStatus.PENDING);
     }
 
-    /** Internal: called by Fluid Compat while it evaluates the modules. */
     public static void updateStatus(String moduleId, CompatStatus status) {
         STATUSES.put(moduleId, status);
     }

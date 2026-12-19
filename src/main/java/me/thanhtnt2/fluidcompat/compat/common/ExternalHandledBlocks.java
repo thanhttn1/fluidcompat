@@ -5,10 +5,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Block;
 import net.neoforged.fml.ModList;
 
-/**
- * Blocks that another mod already takes care of together with Flowing Fluids. Fluid Compat keeps its own pipe
- * features away from them so the two never overlap. Today that is Create (Flowing Fluids has its own Create support).
- */
 public final class ExternalHandledBlocks {
 
     private static final String CREATE_MOD_ID = "create";

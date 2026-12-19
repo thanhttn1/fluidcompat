@@ -1,33 +1,51 @@
 package me.thanhtnt2.fluidcompat.api.sweep;
 
-/**
- * Outcome of a {@link FluidSweepRequest}.
- *
- * @param status        why the sweep ended
- * @param drainedLevels levels really removed from the world; the machine may receive exactly this much and no more
- */
-public record FluidSweepResult(Status status, int drainedLevels) {
+import java.util.Objects;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.material.Fluid;
+import org.jetbrains.annotations.Nullable;
+
+public record FluidSweepResult(
+        Status status,
+        int drainedLevels,
+        @Nullable Fluid matchedFluid,
+        @Nullable BlockPos drainedPos) {
 
     public enum Status {
-        /** Some fluid was removed; see {@link #drainedLevels()}. */
         DRAINED,
-        /** A whole search pass within reach found nothing. The machine may wait a little before asking again. */
         NOTHING_FOUND,
-        /** The search is still going: this call used its look-up budget. Ask again on the next cycle. */
         SEARCHING,
-        /** The per-tick work budget was used up. Asking again on the next cycle is fine. */
         THROTTLED,
-        /** The sweep feature is switched off in the config, or its guard stopped it after the server lagged. */
         DISABLED,
-        /** The fluid is not kept finite, so the machine should behave as it would without Fluid Compat. */
         UNMANAGED
     }
 
+    public FluidSweepResult {
+        Objects.requireNonNull(status, "status");
+        if (drainedLevels < 0) {
+            throw new IllegalArgumentException("drainedLevels must not be negative");
+        }
+        drainedPos = drainedPos != null ? drainedPos.immutable() : null;
+    }
+
+    public FluidSweepResult(Status status, int drainedLevels) {
+        this(status, drainedLevels, null, null);
+    }
+
     public static FluidSweepResult of(Status status) {
-        return new FluidSweepResult(status, 0);
+        return new FluidSweepResult(status, 0, null, null);
+    }
+
+    public static FluidSweepResult drained(int drainedLevels, @Nullable Fluid matchedFluid, @Nullable BlockPos drainedPos) {
+        return new FluidSweepResult(Status.DRAINED, drainedLevels, matchedFluid, drainedPos);
     }
 
     public boolean drained() {
         return status == Status.DRAINED && drainedLevels > 0;
+    }
+
+    public boolean shouldBackOff() {
+        return status == Status.NOTHING_FOUND;
     }
 }

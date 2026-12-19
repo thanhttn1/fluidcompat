@@ -9,10 +9,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
-/**
- * Info pages for the pumps of the compat modules (Mekanism family).
- * A second plugin instead of extending the first keeps the original JEI integration untouched.
- */
 @JeiPlugin
 public final class FluidCompatModulesJeiPlugin implements IModPlugin {
 

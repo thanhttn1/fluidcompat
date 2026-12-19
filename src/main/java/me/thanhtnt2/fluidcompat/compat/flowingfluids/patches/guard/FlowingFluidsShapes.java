@@ -9,13 +9,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/**
- * Bytecode checks that say whether a Flowing Fluids method still has the exact flaw a patch repairs.
- *
- * <p>Each check answers "is the bug still there, in the shape the patch expects?". When Flowing Fluids fixes a bug
- * itself, or reshapes the method, the answer turns false and the patch switches itself off, so a fixed version is
- * never patched twice. Pure ASM and plain strings: nothing here loads Flowing Fluids or Minecraft.
- */
 public final class FlowingFluidsShapes {
 
     private static final String NOTIFY_LISTENERS = "notifyListeners";
@@ -46,19 +39,12 @@ public final class FlowingFluidsShapes {
             "(Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;"
                     + "Lnet/minecraft/world/level/material/Fluid;II)I";
     private static final String COLLECT_AND_REMOVE = "collectConnectedFluidAmountAndRemove";
-    // Local variable slots of the instance method removeFluidAmountFromPos: this, level, pos, fluid, min, max
     private static final int MAX_AMOUNT_SLOT = 5;
-    // Local variable slot of the fluid position in the static method notifyListeners: level, fluidPos, ...
     private static final int FLUID_POS_SLOT = 1;
 
     private FlowingFluidsShapes() {
     }
 
-    /**
-     * True while {@code FFFluidUtils.notifyListeners} asks for the block entity at the position of the fluid cell
-     * (local variable 1) instead of at the position of the listener it found in the map, and still hands the result
-     * to {@code IFFFlowListener.ff$acceptRecentFlow}.
-     */
     public static boolean flowListenerLookupIsBroken(ClassNode fluidUtils) {
         MethodNode method = find(fluidUtils, NOTIFY_LISTENERS, NOTIFY_LISTENERS_DESC);
         if (method == null) {
@@ -70,7 +56,7 @@ public final class FlowingFluidsShapes {
         AbstractInsnNode previous = null;
         for (AbstractInsnNode instruction : method.instructions.toArray()) {
             if (instruction.getOpcode() < 0) {
-                continue; // labels, line numbers and frames are not real instructions
+                continue;
             }
             if (instruction instanceof MethodInsnNode call) {
                 if (GET_BLOCK_ENTITY.equals(call.name) && GET_BLOCK_ENTITY_DESC.equals(call.desc)) {
@@ -87,10 +73,6 @@ public final class FlowingFluidsShapes {
         return blockEntityLookups == 1 && lookupUsesFluidPos && callsListener;
     }
 
-    /**
-     * True while {@code FlowingFluidsApiImpl.removeFluidAmountFromPos} still hands {@code maxAmount} to the collector
-     * without ever comparing it with zero.
-     */
     public static boolean removalAcceptsNegativeAmounts(ClassNode apiImplementation) {
         MethodNode method = find(apiImplementation, REMOVE_FLUID, REMOVE_FLUID_DESC);
         if (method == null) {
@@ -105,17 +87,12 @@ public final class FlowingFluidsShapes {
             }
             if (instruction instanceof VarInsnNode load && load.getOpcode() == Opcodes.ILOAD
                     && load.var == MAX_AMOUNT_SLOT && isZeroComparison(nextRealInstruction(instructions, index))) {
-                return false; // Flowing Fluids validates the amount itself now
+                return false;
             }
         }
         return reachesCollector;
     }
 
-    /**
-     * True while {@code FFFluidUtils.removeAllFluidAtPos} still turns any non-air block into air without ever asking
-     * whether that block holds fluid: it reaches {@code Blocks.AIR} and {@code setBlock} but has no
-     * {@code getFluidState} call and no {@code FluidState} access at all.
-     */
     public static boolean removeAllFluidErasesAnyBlock(ClassNode fluidUtils) {
         MethodNode method = find(fluidUtils, REMOVE_ALL_FLUID, REMOVE_ALL_FLUID_DESC);
         if (method == null) {
@@ -132,20 +109,13 @@ public final class FlowingFluidsShapes {
                     setsBlock = true;
                 }
                 if ("getFluidState".equals(call.name) || "isEmpty".equals(call.name) && call.owner.endsWith("FluidState")) {
-                    return false; // Flowing Fluids already looks at the fluid state here
+                    return false;
                 }
             }
         }
         return placesAir && setsBlock;
     }
 
-    /**
-     * True while {@code LiquidBlock.neighborChanged} and {@code LiquidBlock.onPlace} still have exactly the shape the
-     * fast interaction patch copies: one {@code FluidInteractionRegistry.canInteract} call, then (when it said no)
-     * one {@code getTickDelay} and one {@code scheduleTick}, and nothing else beyond reading the fluid state. If a
-     * game or NeoForge update adds any other work, skipping the method head would skip that work too, so the patch
-     * stays off.
-     */
     public static boolean liquidBlockOnlyChecksThenSchedules(ClassNode liquidBlock) {
         return methodOnlyChecksThenSchedules(find(liquidBlock, "neighborChanged", NEIGHBOR_CHANGED_DESC))
                 && methodOnlyChecksThenSchedules(find(liquidBlock, "onPlace", ON_PLACE_DESC));
@@ -160,7 +130,7 @@ public final class FlowingFluidsShapes {
         int scheduleTickCalls = 0;
         for (AbstractInsnNode instruction : method.instructions.toArray()) {
             if (instruction instanceof JumpInsnNode jump && jump.getOpcode() != Opcodes.IFNE) {
-                return false; // The only branch of the original is "if (canInteract) return"
+                return false;
             }
             if (!(instruction instanceof MethodInsnNode call)) {
                 continue;
@@ -171,7 +141,7 @@ public final class FlowingFluidsShapes {
                 case "scheduleTick" -> scheduleTickCalls++;
                 case "getFluidState", "getType" -> { }
                 default -> {
-                    return false; // Any other call is work the patch would skip
+                    return false;
                 }
             }
         }

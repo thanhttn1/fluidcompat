@@ -4,7 +4,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
 
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,12 +15,6 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.spongepowered.asm.service.MixinService;
 
-/**
- * Base for the per-mod mixin plugins of the compat modules.
- *
- * <p>The mixin is applied only when the target class exists and still has the shape the hook expects.
- * Anything else disables just that hook with a warning, never the whole game.
- */
 public abstract class GuardedCompatMixinPlugin implements IMixinConfigPlugin {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FluidCompat/Mixin");
@@ -32,10 +29,30 @@ public abstract class GuardedCompatMixinPlugin implements IMixinConfigPlugin {
         this.shapeCheck = shapeCheck;
     }
 
-    /** Helper for subclasses: does the class declare a method with this exact name and descriptor? */
     protected static boolean declaresMethod(ClassNode classNode, String name, String descriptor) {
         for (MethodNode method : classNode.methods) {
             if (name.equals(method.name) && descriptor.equals(method.desc)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    protected static boolean declaresField(ClassNode classNode, String name, String descriptor) {
+        for (FieldNode field : classNode.fields) {
+            if (name.equals(field.name) && descriptor.equals(field.desc)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    protected static boolean hasMethodCall(MethodNode method, String owner, String name, String descriptor) {
+        for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn instanceof MethodInsnNode call
+                    && owner.equals(call.owner)
+                    && name.equals(call.name)
+                    && descriptor.equals(call.desc)) {
                 return true;
             }
         }
@@ -57,8 +74,6 @@ public abstract class GuardedCompatMixinPlugin implements IMixinConfigPlugin {
         try {
             target = MixinService.getService().getBytecodeProvider().getClassNode(targetClassName);
         } catch (Exception exception) {
-            // Catch-all on purpose: the checked exception types differ between Mixin versions,
-            // and "class not found" simply means the other mod is not installed
             LOGGER.info("[{}] target mod not found, hook disabled", moduleId);
             return false;
         }

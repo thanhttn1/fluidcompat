@@ -7,17 +7,10 @@ import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Bytecode check for the GregTech Pump leftover sweep.
- *
- * <p>The sweep runs after {@code PumpMachine.pumpCycle()} and reads the pump head depth, the pump queue, the output tank
- * and the energy container by name. It is only right while the pump still has that shape: {@code pumpCycle()} exists and
- * is called by {@code update()}, the four fields exist, and the cycle still ends by charging energy. Pure ASM and pure
- * strings: nothing here loads Minecraft.
- */
 public final class PumpMachineShape {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FluidCompat/Mixin");
+    private static final String ENERGY_CONTAINER = "com/gregtechceu/gtceu/api/machine/trait/NotifiableEnergyContainer";
 
     private PumpMachineShape() {
     }
@@ -25,28 +18,30 @@ public final class PumpMachineShape {
     public static boolean isSweepable(ClassNode pump) {
         String problem = problem(pump);
         if (problem != null) {
-            LOGGER.warn("[gtceu_pump] guard refused the GregTech Pump: {}", problem);
+            LOGGER.warn("[gtceu_pump] guard refused PumpMachine: {}", problem);
         }
         return problem == null;
     }
 
-    /** @return what is missing, in words for the log, or null when the pump has the expected shape */
     public static String problem(ClassNode pump) {
         MethodNode cycle = find(pump, "pumpCycle", "()V");
         MethodNode update = find(pump, "update", "()V");
         if (cycle == null) {
             return "no pumpCycle()V";
         }
-        if (update == null || !calls(update, pump.name, "pumpCycle")) {
-            return "update() does not call pumpCycle()";
+        if (update == null || !calls(update, pump.name, "pumpCycle", "()V")) {
+            return "update() does not call pumpCycle()V";
+        }
+        if (find(pump, "getPumpHeadY", "()I") == null) {
+            return "no getPumpHeadY()I";
         }
         for (String field : new String[] {"pumpQueue", "cache", "pumpHeadY"}) {
             if (pump.fields.stream().noneMatch(declared -> field.equals(declared.name))) {
                 return "no field " + field;
             }
         }
-        if (!calls(cycle, "com/gregtechceu/gtceu/api/machine/trait/NotifiableEnergyContainer", "changeEnergy")) {
-            return "pumpCycle() no longer charges energy";
+        if (!calls(cycle, ENERGY_CONTAINER, "changeEnergy", "(J)J")) {
+            return "pumpCycle() does not call NotifiableEnergyContainer.changeEnergy(J)J";
         }
         return null;
     }
@@ -60,9 +55,12 @@ public final class PumpMachineShape {
         return null;
     }
 
-    private static boolean calls(MethodNode caller, String owner, String name) {
+    private static boolean calls(MethodNode caller, String owner, String name, String descriptor) {
         for (AbstractInsnNode instruction : caller.instructions) {
-            if (instruction instanceof MethodInsnNode call && owner.equals(call.owner) && name.equals(call.name)) {
+            if (instruction instanceof MethodInsnNode call
+                    && owner.equals(call.owner)
+                    && name.equals(call.name)
+                    && descriptor.equals(call.desc)) {
                 return true;
             }
         }

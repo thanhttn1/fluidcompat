@@ -1,5 +1,5 @@
 {
-  "required": true,
+  "required": false,
   "minVersion": "0.8",
   "package": "me.thanhtnt2.fluidcompat.compat.alexscaves.mixin.impl",
   "plugin": "me.thanhtnt2.fluidcompat.compat.alexscaves.mixin.AlexsCavesMixinPlugin",

@@ -3,23 +3,15 @@ package me.thanhtnt2.fluidcompat.core;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
-/**
- * Lifetime numbers of one pump, stored as a data attachment on its block entity.
- *
- * <p>Deliberately four flat numbers and nothing else: no block positions, lists or references, so the data
- * of a pump can never grow with the size of the world or the time it has been running.
- *
- * @param lastIntakeGameTime game time of the last drain, or -1 when the pump never drained anything
- */
 public record PumpStatistics(
         long totalDrainedLevels,
         long completedIntakes,
         long starvedIntakes,
         long lastIntakeGameTime) {
 
+    public static final long SET_CHANGED_INTERVAL_TICKS = 20L;
     public static final PumpStatistics EMPTY = new PumpStatistics(0L, 0L, 0L, -1L);
 
-    // optionalFieldOf keeps old saves loadable when new fields are added later
     public static final Codec<PumpStatistics> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.LONG.optionalFieldOf("total_drained_levels", 0L).forGetter(PumpStatistics::totalDrainedLevels),
             Codec.LONG.optionalFieldOf("completed_intakes", 0L).forGetter(PumpStatistics::completedIntakes),
@@ -28,8 +20,11 @@ public record PumpStatistics(
     ).apply(instance, PumpStatistics::new));
 
     public PumpStatistics withIntake(int drainedLevels, boolean fullyServed, long gameTime) {
+        int clamped = Math.max(0, drainedLevels);
         long starved = fullyServed ? starvedIntakes : starvedIntakes + 1L;
-        return new PumpStatistics(totalDrainedLevels + drainedLevels, completedIntakes + 1L, starved, gameTime);
+        // advance lastIntakeGameTime only on real drain so starved ticks don't suppress setChanged or trigger cooldown
+        long nextTime = clamped > 0 ? gameTime : lastIntakeGameTime;
+        return new PumpStatistics(totalDrainedLevels + clamped, completedIntakes + 1L, starved, nextTime);
     }
 
     public boolean isCoolingDown(long gameTime, int minTicksBetweenIntakes) {
@@ -37,5 +32,16 @@ public record PumpStatistics(
             return false;
         }
         return gameTime - lastIntakeGameTime < minTicksBetweenIntakes;
+    }
+
+    // mark chunk dirty only when fluid moved, at most once per 20-tick bucket
+    public boolean shouldMarkChanged(int drainedLevels, long gameTime) {
+        if (drainedLevels <= 0) {
+            return false;
+        }
+        if (lastIntakeGameTime < 0L || gameTime < lastIntakeGameTime) {
+            return true;
+        }
+        return (gameTime / SET_CHANGED_INTERVAL_TICKS) != (lastIntakeGameTime / SET_CHANGED_INTERVAL_TICKS);
     }
 }

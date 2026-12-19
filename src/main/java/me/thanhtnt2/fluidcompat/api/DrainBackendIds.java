@@ -2,7 +2,6 @@ package me.thanhtnt2.fluidcompat.api;
 
 import net.minecraft.resources.ResourceLocation;
 
-/** Ids of the backends shipped with Fluid Compat. */
 public final class DrainBackendIds {
 
     public static final ResourceLocation VANILLA =

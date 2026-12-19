@@ -10,52 +10,57 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/**
- * What the Mekanism Diesel Generators pump hook relies on, checked against the pump's bytecode before the hook is applied.
- *
- * <p>Needs nothing but ASM, so it can run (and be tested) without Minecraft or Mekanism Diesel Generators on the class path.
- * The hook only makes sense while {@code draw(int)} still takes water from a world source block and puts it into the tank
- * without touching the world; if any of that changes, the hook stays off and the log says why.
- */
 public final class DrawContract {
 
     static final String DRAW_NAME = "draw";
     static final String DRAW_DESCRIPTOR = "(I)I";
 
     private static final String LEVEL = "net/minecraft/world/level/Level";
+    private static final String GET_FLUID_STATE_DESC =
+            "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;";
     private static final String FLUID_STATE = "net/minecraft/world/level/material/FluidState";
+    private static final String GET_TYPE_DESC = "()Lnet/minecraft/world/level/material/Fluid;";
     private static final String FLUIDS = "net/minecraft/world/level/material/Fluids";
     private static final String FLUID_TANK = "net/neoforged/neoforge/fluids/capability/templates/FluidTank";
+    private static final String FILL_DESC =
+            "(Lnet/neoforged/neoforge/fluids/FluidStack;Lnet/neoforged/neoforge/fluids/capability/IFluidHandler$FluidAction;)I";
+    private static final String FLUID_ACTION = "net/neoforged/neoforge/fluids/capability/IFluidHandler$FluidAction";
     private static final String BUCKET_PICKUP = "net/minecraft/world/level/block/BucketPickup";
     private static final String LIQUID_BLOCK_CONTAINER = "net/minecraft/world/level/block/LiquidBlockContainer";
 
     private DrawContract() {
     }
 
-    /** @return the reasons the hook cannot be used, empty when everything it relies on is still there */
     public static List<String> problemsOf(ClassNode pump) {
         MethodNode draw = findDraw(pump);
         if (draw == null) {
             return List.of("the pump no longer has draw(int)");
         }
         List<String> problems = new ArrayList<>();
-        int stateRead = indexOfFirstCall(draw, LEVEL, "getFluidState");
-        int sourceCheck = indexOfFirstCall(draw, FLUID_STATE, "isSource");
-        int firstFill = indexOfFirstCall(draw, FLUID_TANK, "fill");
-        int waterConstant = indexOfFirstWaterConstantAfter(draw, stateRead);
+        int stateRead = indexOfFirstCall(draw, LEVEL, "getFluidState", GET_FLUID_STATE_DESC);
+        int sourceCheck = indexOfFirstCall(draw, FLUID_STATE, "isSource", "()Z");
+        int typeCheck = indexOfFirstCall(draw, FLUID_STATE, "getType", GET_TYPE_DESC);
+        int firstFill = indexOfFirstCall(draw, FLUID_TANK, "fill", FILL_DESC);
+        int waterConstant = indexOfFirstStaticFieldAfter(draw, stateRead, FLUIDS, "WATER");
+        int executeAction = indexOfFirstStaticFieldAfter(draw, sourceCheck, FLUID_ACTION, "EXECUTE");
 
-        if (countCalls(draw, LEVEL, "getFluidState") != 1) {
-            problems.add("draw(int) must read the world fluid exactly once");
+        if (countCalls(draw, LEVEL, "getFluidState", GET_FLUID_STATE_DESC) != 1) {
+            problems.add("draw(int) must call Level.getFluidState(BlockPos) exactly once");
         }
         if (firstFill < 0) {
-            problems.add("draw(int) no longer fills its tank");
-        } else if (!(stateRead >= 0 && stateRead < sourceCheck && sourceCheck < firstFill && waterConstant > 0 && waterConstant < firstFill)) {
-            // The hook charges the world for the FIRST fill call, so that call must be the water-source branch
-            problems.add("the first tank fill is no longer the branch that takes water from a source block");
+            problems.add("draw(int) no longer calls FluidTank.fill(FluidStack, FluidAction)I");
+        } else if (!(stateRead >= 0
+                && stateRead < sourceCheck
+                && sourceCheck < typeCheck
+                && typeCheck < firstFill
+                && waterConstant > 0
+                && waterConstant < firstFill)) {
+            problems.add("the first tank fill is no longer the water-source branch");
+        } else if (!(executeAction > sourceCheck && executeAction < firstFill)) {
+            problems.add("the first tank fill does not pass FluidAction.EXECUTE");
         }
         if (removesFromWorld(draw)) {
-            // MDG draining the world itself would make the hook charge the world twice
-            problems.add("draw(int) now changes the world by itself");
+            problems.add("draw(int) now mutates the world by itself");
         }
         return problems;
     }
@@ -69,10 +74,13 @@ public final class DrawContract {
         return null;
     }
 
-    private static int indexOfFirstCall(MethodNode method, String owner, String name) {
+    private static int indexOfFirstCall(MethodNode method, String owner, String name, String desc) {
         int index = 0;
-        for (AbstractInsnNode instruction : method.instructions) {
-            if (instruction instanceof MethodInsnNode call && owner.equals(call.owner) && name.equals(call.name)) {
+        for (AbstractInsnNode insn : method.instructions) {
+            if (insn instanceof MethodInsnNode call
+                    && owner.equals(call.owner)
+                    && name.equals(call.name)
+                    && desc.equals(call.desc)) {
                 return index;
             }
             index++;
@@ -80,28 +88,30 @@ public final class DrawContract {
         return -1;
     }
 
-    private static int countCalls(MethodNode method, String owner, String name) {
+    private static int countCalls(MethodNode method, String owner, String name, String desc) {
         int calls = 0;
-        for (AbstractInsnNode instruction : method.instructions) {
-            if (instruction instanceof MethodInsnNode call && owner.equals(call.owner) && name.equals(call.name)) {
+        for (AbstractInsnNode insn : method.instructions) {
+            if (insn instanceof MethodInsnNode call
+                    && owner.equals(call.owner)
+                    && name.equals(call.name)
+                    && desc.equals(call.desc)) {
                 calls++;
             }
         }
         return calls;
     }
 
-    /** Index of the first {@code Fluids.WATER} read after {@code fromIndex}, or -1. */
-    private static int indexOfFirstWaterConstantAfter(MethodNode method, int fromIndex) {
+    private static int indexOfFirstStaticFieldAfter(MethodNode method, int fromIndex, String owner, String name) {
         if (fromIndex < 0) {
             return -1;
         }
         int index = 0;
-        for (AbstractInsnNode instruction : method.instructions) {
+        for (AbstractInsnNode insn : method.instructions) {
             if (index > fromIndex
-                    && instruction.getOpcode() == Opcodes.GETSTATIC
-                    && instruction instanceof FieldInsnNode field
-                    && FLUIDS.equals(field.owner)
-                    && "WATER".equals(field.name)) {
+                    && insn.getOpcode() == Opcodes.GETSTATIC
+                    && insn instanceof FieldInsnNode field
+                    && owner.equals(field.owner)
+                    && name.equals(field.name)) {
                 return index;
             }
             index++;
@@ -110,12 +120,14 @@ public final class DrawContract {
     }
 
     private static boolean removesFromWorld(MethodNode method) {
-        for (AbstractInsnNode instruction : method.instructions) {
-            if (!(instruction instanceof MethodInsnNode call)) {
+        for (AbstractInsnNode insn : method.instructions) {
+            if (!(insn instanceof MethodInsnNode call)) {
                 continue;
             }
             boolean levelWrite = LEVEL.equals(call.owner)
-                    && (call.name.startsWith("setBlock") || call.name.startsWith("removeBlock") || call.name.startsWith("destroyBlock"));
+                    && (call.name.startsWith("setBlock")
+                    || call.name.startsWith("removeBlock")
+                    || call.name.startsWith("destroyBlock"));
             boolean pickup = BUCKET_PICKUP.equals(call.owner) || LIQUID_BLOCK_CONTAINER.equals(call.owner);
             if (levelWrite || pickup) {
                 return true;

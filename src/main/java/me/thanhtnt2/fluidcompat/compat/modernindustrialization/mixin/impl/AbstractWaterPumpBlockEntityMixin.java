@@ -1,22 +1,26 @@
 package me.thanhtnt2.fluidcompat.compat.modernindustrialization.mixin.impl;
 
+import me.thanhtnt2.fluidcompat.api.accounting.FluidCreditLedger;
 import me.thanhtnt2.fluidcompat.compat.modernindustrialization.MiPumpBridge;
+import me.thanhtnt2.fluidcompat.compat.modernindustrialization.MiPumpStateAccess;
+import me.thanhtnt2.fluidcompat.core.compat.PumpSweepHelper;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
-/**
- * The only place Fluid Compat touches Modern Industrialization code.
- *
- * <p>The target is referenced by name so Fluid Compat compiles and loads without MI present;
- * {@code ModernIndustrializationMixinPlugin} decides at boot whether this mixin is applied at all.
- */
+@Pseudo
 @Mixin(targets = "aztech.modern_industrialization.machines.blockentities.AbstractWaterPumpBlockEntity", remap = false)
-public class AbstractWaterPumpBlockEntityMixin {
+public class AbstractWaterPumpBlockEntityMixin implements MiPumpStateAccess {
 
-    // Hooking the amount handed to the tank (instead of the source counter) lets us charge the world
-    // for exactly what MI really adds, including cycles cut short by a nearly full tank
+    @Unique
+    private FluidCreditLedger fluidcompat$ledger;
+
+    @Unique
+    private PumpSweepHelper fluidcompat$sweep;
+
     @ModifyArg(
             method = "tick",
             at = @At(
@@ -24,8 +28,21 @@ public class AbstractWaterPumpBlockEntityMixin {
                     target = "Laztech/modern_industrialization/inventory/ConfigurableFluidStack;increment(J)V",
                     remap = false),
             index = 0,
+            require = 0,
             remap = false)
     private long fluidcompat$limitPumpedAmount(long requestedMillibuckets) {
-        return MiPumpBridge.limitPumpedMillibuckets((BlockEntity) (Object) this, requestedMillibuckets);
+        if (this.fluidcompat$ledger == null) {
+            this.fluidcompat$ledger = new FluidCreditLedger();
+        }
+        if (this.fluidcompat$sweep == null) {
+            this.fluidcompat$sweep = new PumpSweepHelper();
+        }
+        return MiPumpBridge.limitPumpedMillibuckets(
+                (BlockEntity) (Object) this, this.fluidcompat$ledger, this.fluidcompat$sweep, requestedMillibuckets);
+    }
+
+    @Override
+    public boolean fluidcompat$hasCredit(int drainPercent) {
+        return this.fluidcompat$ledger != null && this.fluidcompat$ledger.creditMillibuckets(drainPercent) > 0L;
     }
 }

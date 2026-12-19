@@ -3,7 +3,6 @@ package me.thanhtnt2.fluidcompat.integration.jade;
 import me.thanhtnt2.fluidcompat.api.FluidCompatApi;
 import net.minecraft.resources.ResourceLocation;
 
-/** Keys shared by the server and client halves of the Jade integration. */
 final class PumpJadeKeys {
 
     static final ResourceLocation PROVIDER_ID =

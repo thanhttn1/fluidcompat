@@ -8,7 +8,6 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
-/** Client to server: ask for a Liquid Hopper's switch state, optionally flipping it first. */
 public record HopperPullRequest(BlockPos pos, boolean toggle) implements CustomPacketPayload {
 
     public static final Type<HopperPullRequest> TYPE =

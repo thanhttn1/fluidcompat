@@ -12,17 +12,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 
-/**
- * Everything Fluid Compat assumes about how the Immersive Engineering Fluid Pump works, written down as checks on
- * its bytecode. It is the single place that decides whether the Immersive Engineering compat may run.
- *
- * <p>The compat changes how the pump treats finite fluids in four places that depend on each other: it stops the
- * endless-source rule, lets the area search see thin water layers, lets the pump take them, and keeps the pump from
- * replacing emptied blocks with cobblestone. Running only some of these would leave the pump half changed, so the
- * contract is all or nothing: if any check fails, none of the Immersive Engineering hooks are applied.
- *
- * <p>This class uses only ASM and the JDK, so it can be run against any Immersive Engineering jar without Minecraft.
- */
 public final class PumpContract {
 
     private static final String UTILS = "blusunrize/immersiveengineering/common/util/Utils";
@@ -40,7 +29,6 @@ public final class PumpContract {
     private static final String SET_BLOCK_DESC = "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)Z";
     private static final String GET_TYPE_DESC = "()Lnet/minecraft/world/level/material/Fluid;";
 
-    /** The result of a check: either everything matches, or a list of what does not. */
     public record Verdict(boolean ok, List<String> problems) {
 
         public static Verdict notInstalled() {
@@ -75,7 +63,6 @@ public final class PumpContract {
             return;
         }
 
-        // The endless-source rule is asked exactly where the hook answers it, and nowhere else in the class
         expect(problems, "canConvertToSource in gatherInfiniteFluidFromWorld", countCalls(gather, FLUID_STATE, "canConvertToSource", CONVERT_DESC), 1);
         expect(problems, "canConvertToSource in checkAreaTick", countCalls(area, FLUID_STATE, "canConvertToSource", CONVERT_DESC), 2);
         int convertInWholeClass = 0;
@@ -84,13 +71,11 @@ public final class PumpContract {
         }
         expect(problems, "canConvertToSource in the whole pump class", convertInWholeClass, 3);
 
-        // The area search compares fluids by identity: one place reads the type, one asks Utils for the related fluid
         expect(problems, "FluidState.getType in checkAreaTick", countCalls(area, FLUID_STATE, "getType", GET_TYPE_DESC), 1);
         expect(problems, "Utils.getRelatedFluid in checkAreaTick", countCalls(area, UTILS, "getRelatedFluid", RELATED_DESC), 1);
         expect(problems, "Utils.drainFluidBlock in checkAreaTick", countCalls(area, UTILS, "drainFluidBlock", DRAIN_DESC), 1);
-        // The cobblestone hook reads the fluid the search found, so the search must still write it
         if (!writesField(area, "searchFluid")) {
-            problems.add("checkAreaTick no longer stores the fluid it searches for in searchFluid");
+            problems.add("checkAreaTick no longer writes searchFluid");
         }
 
         checkTick(tick, problems);
@@ -99,17 +84,17 @@ public final class PumpContract {
     private static void checkTick(MethodNode tick, List<String> problems) {
         expect(problems, "Utils.drainFluidBlock in tickServer", countCalls(tick, UTILS, "drainFluidBlock", DRAIN_DESC), 2);
         expect(problems, "Level.setBlockAndUpdate in tickServer", countCalls(tick, LEVEL, "setBlockAndUpdate", SET_BLOCK_DESC), 1);
-        expect(problems, "List.size in tickServer (work list end)", countCalls(tick, "java/util/List", "size", "()I") > 0 ? 1 : 0, 1);
-        expect(problems, "List.get in tickServer (work list end)", countCalls(tick, "java/util/List", "get", "(I)Ljava/lang/Object;") > 0 ? 1 : 0, 1);
+        expect(problems, "List.size in tickServer", countCalls(tick, "java/util/List", "size", "()I") > 0 ? 1 : 0, 1);
+        expect(problems, "List.get in tickServer", countCalls(tick, "java/util/List", "get", "(I)Ljava/lang/Object;") > 0 ? 1 : 0, 1);
 
         int secondDrain = indexOfCall(tick, UTILS, "drainFluidBlock", 1);
         int setBlock = indexOfCall(tick, LEVEL, "setBlockAndUpdate", 0);
         int cobbleRead = indexOfField(tick, BLOCKS, "COBBLESTONE");
         int flagRead = indexOfField(tick, null, "placeCobble");
         if (secondDrain < 0 || setBlock < 0 || cobbleRead < 0 || flagRead < 0) {
-            problems.add("tickServer no longer reads placeCobble and Blocks.COBBLESTONE around its block placement");
+            problems.add("tickServer missing placeCobble/COBBLESTONE sequence");
         } else if (!(secondDrain < flagRead && flagRead < cobbleRead && cobbleRead < setBlock)) {
-            problems.add("tickServer no longer takes the block first and then checks placeCobble before placing cobblestone");
+            problems.add("tickServer ordering around drainFluidBlock/placeCobble/COBBLESTONE/setBlockAndUpdate changed");
         }
     }
 
@@ -121,14 +106,12 @@ public final class PumpContract {
             return;
         }
         if ((drain.access & Opcodes.ACC_STATIC) == 0 || (related.access & Opcodes.ACC_STATIC) == 0) {
-            problems.add("Utils.drainFluidBlock or getRelatedFluid is no longer static");
+            problems.add("Utils.drainFluidBlock or getRelatedFluid is not static");
         }
 
-        // getRelatedFluid must stay "level.getFluidState(pos).getType()": the hook re-implements exactly that
         expect(problems, "calls inside Utils.getRelatedFluid", countAllCalls(related), 2);
         expect(problems, "FluidState.getType in Utils.getRelatedFluid", countCalls(related, FLUID_STATE, "getType", GET_TYPE_DESC), 1);
 
-        // drainFluidBlock must stay "source block -> pick it up -> 1000 mB", with the pickup only when executing
         expect(problems, "FluidState.isSource in Utils.drainFluidBlock", countCalls(drain, FLUID_STATE, "isSource", "()Z"), 1);
         expect(problems, "BucketPickup.pickupBlock in Utils.drainFluidBlock",
                 countCallsByName(drain, BUCKET_PICKUP, "pickupBlock"), 1);
@@ -194,7 +177,6 @@ public final class PumpContract {
         return calls;
     }
 
-    /** Position in the instruction list of the n-th (0-based) matching call, or -1. */
     private static int indexOfCall(MethodNode method, String owner, String name, int nth) {
         int seen = 0;
         for (AbstractInsnNode instruction : method.instructions) {
@@ -207,7 +189,6 @@ public final class PumpContract {
         return -1;
     }
 
-    /** Position of the first read of a field (any owner when {@code owner} is null), or -1. */
     private static int indexOfField(MethodNode method, String owner, String name) {
         for (AbstractInsnNode instruction : method.instructions) {
             if (instruction instanceof FieldInsnNode field && name.equals(field.name) && (owner == null || owner.equals(field.owner))) {

@@ -1,6 +1,54 @@
 # Changelog
 
-Versioning: `2.X.0` for a big update (new mod support), `2.X.Y` for a small update or fix.
+Versioning: `X.0.0` for major breaking updates, `X.Y.0` for big updates (new mod support or features), `X.Y.Z` for small updates or fixes.
+
+## 3.0.0
+
+### Flowing Fluids 2.0.3 support and pipe water duplication fix
+
+* **Dual Flowing Fluids 1.0.6+ and 2.0.3+ support.** `FlowingFluidsPipeRules` now reads `waterLogFlowModeV2` on Flowing Fluids 2.0.3+ and falls back to `waterLogFlowMode` on 1.0.6+, fixing the `NoSuchFieldError` that silently disabled pipe flow protection on Flowing Fluids 2.0.3. Added `IN_AND_OUT` to `WaterlogFlowOverride`, deduplicated non-displacer fluid registration, and hardened all compat mixins with `@Pseudo` and `"required": false`.
+* **New `FF <-> Fluidlogged` sync bridge (`fluidlogged_pipes.syncBridge`, default on).** When Flowing Fluids removes fluid from a Fluidlogged pipe, Fluid Compat now clears Fluidlogged's hidden chunk-section fluid map (`fluidlogged$fluidStates`) and blocks double-storage resurrection on Mekanism transmitters (`FLUID_LOGGED`) and Flowing Fluids 2.0.3 leveled pipes.
+* **Fixed `RemovalGuard` ("keep blocks without fluid" patch) with Fluidlogged.** The patch previously checked only `state.getFluidState().isEmpty()`, which cancelled fluid removal on Fluidlogged pipes and caused infinite water duplication. It now checks `level.getFluidState(pos)` as well and clears hidden Fluidlogged fluid without destroying the pipe block.
+* **Upgraded `OrphanPipeWaterJanitor`.** Now detects and clears all three pipe water stores (`WATERLOGGED` / Flowing Fluids 2.0.3 leveled waterlog, `BucketPickup` / Mekanism `FLUID_LOGGED`, and Fluidlogged hidden fluid storage), ignores stagnant level-1 puddles that used to block cleanup, and cleans up dimension queues on unload. Added MDG `FluidPipeBlock` and Ad Astra `PipeBlock` to the default pipe class list.
+
+### Complete pond draining and core engine updates
+
+* **128-cell Fluid-Only BFS draining.** `FlowingFluidsDrainBackend` now walks only connected cells that hold the target fluid instead of filling the search queue with air cells, allowing pumps to pull thin level-1 sheets cleanly. Added read-only `probeAvailable(...)` and `supportsThinLayers()` to `DrainBackend`.
+* **Unified `FluidCreditLedger`.** All supported pumps now share exact rational millibucket accounting (`pumps.drainPercent` works evenly across machines without rounding loss or voiding partial remainders).
+* **Working ring sweeps (`SweepPlanner` and `PumpSweepHelper`).** Fixed `SweepPlanner` getting stuck on undrainable pipes, added `{0, -1, +1}` layer scanning and automatic fluid discovery when an intake cell is already empty, and wired `PumpSweepHelper` into every supported pump module.
+* **Auto-recovering `SweepGovernor` and clean world reloads.** Temporary server lag spikes (`sweep.emergencyMspt`) now pause sweeping for a cooldown and resume automatically once tick time recovers instead of latching sweeping off until restart. Fixed sparse-window averaging, and wired `CompatCircuitBreaker`, `AutoBalance`, `SweepGovernor`, and mixin reach flags to reset on server start/stop.
+
+### Mod compatibility upgrades
+
+* **Modern Industrialization:** Added per-pump `FluidCreditLedger` (fixes rounding loss on partial tank space and `drainPercent` on Bronze pumps) and `PumpSweepHelper`, fixed the 3x3 diagonal corner stall in `getWaterSourceCount`, and excluded Flowing Fluids 2.0.3 leveled-waterlogged MI pipes from being counted as water sources.
+* **Mekanism:** Electric Pump now drains thin layers and sweeps leftovers (`mekanism_electric_pump.drainThinWater`), scales Filter Upgrade Heavy Water accurately through the ledger, and skips waterlogged pipes like `BlockTransmitter`. Fluidic Plenisher now refunds thin layers already present when placing source blocks (`mekanism_electric_pump.plenisherRefundThinLayers`), only recording refunds when placement actually succeeds.
+* **Mekanism Elements:** Seawater Pump switched to `FluidCreditLedger` (fixes the 20% water loss on 200 mB cycles), probes available fluid before draining under `ShortfallBehavior.STOP` so water is never drained and discarded, sweeps nearby thin water, and enforces `enabled` on the thin-water hook.
+* **Mekanism Diesel Generators:** Shaft, Inline, and End-Suction Pumps now drain thin layers and sweep leftovers (`mekanism_diesel_generators.drainThinWater`), fixing the stall after the first tick when water drops from level 8 to 7. Added finite world draining and sweep for the Offshore Seawater Lift Pump (`OFS_LIFT_PUMP`, `mekanism_diesel_generators.finiteLiftPump`).
+* **Ad Astra:** Water Pump now sweeps leftovers, uses `FluidCreditLedger` (`pumps.drainPercent`), checks available water/credit before running so it stops burning 20 FE/t on dry or waterlogged cells, and registers Ad Astra pipes.
+* **GregTech CEu Modern:** Fixed the early return in `GtPumpBridge` that blocked ring sweeping once the pump head emptied, scaled EU cost proportionally to drained levels, and replaced the repeated `SIMULATE` loop with a single tank-room check.
+* **Ender IO:** Updated Drain hook for Ender IO 8.2.15-beta+, added ring sweeping and tank-room capping, and fixed Niard duplicating up to 875 mB when block placement was cancelled.
+* **PneumaticCraft: Repressurized:** Liquid Hopper now drains all managed finite fluids, sweeps leftovers, and reads Dispenser Upgrades per hopper instead of through shared static fields. Fixed the Liquid Hopper screen button losing or misidentifying its hopper by reading the block entity from the open menu instead of the player's crosshair. Added Gas Lift thin-water sweeping before digging down (`pneumaticcraft_pickup.gasLiftThinWater`).
+* **Alex's Caves (`2.0.4`):** Fixed Drain fill plan TOCTOU race by re-reading live fluid levels before each write and never overwriting solid blocks, fixed filling lower pockets beneath a full center column, and added thin-layer sweeping above the Drain.
+* **Immersive Engineering:** Normalized flowing fluids to source before checking finite tags, scoped the `Utils` fluid drain hook to active pump ticks, and switched hook failure tracking to the auto-resetting `CompatCircuitBreaker`.
+* **Create:** Added opt-in `create.allowOpenPipeThinWater` (default `false`) to let Open-Ended Pipes pull leftover thin layers (1-7 levels) without over-filling; startup probe now checks `waterLogFlowModeV2`.
+
+### Optional HydroVoxel (`[hydro_voxel]`, off by default)
+
+* Added opt-in **HydroVoxel** (`hydro_voxel.enabled = false` by default, safe default mode `PIPES_AND_TAGGED`). Analyzes `VoxelShape` openings (with an L1 identity + L2 structural cache) to transfer finite water directly across pipes or tagged grates with zero fluid stored inside those blocks, supports porous pump suction (`hydro_voxel.porousPumpSuction`), and wakes adjacent fluid when neighbor updates change openings (such as adding or removing facades).
+* Added block tags `fluidcompat:porous_blocks`, `fluidcompat:impermeable_blocks`, and `fluidcompat:permeable_grates`.
+
+### Jade, YACL, performance, and polish
+
+* **Universal Jade tooltips:** Added `PumpProbeRegistry` so every supported pump displays finite-fluid Jade tooltips, not only Modern Industrialization pumps.
+* **YACL config screen fixes:** Pipe class settings now unlock when Flowing Fluids or Fluidlogged is loaded, `drainPercent` and `minTicksBetweenIntakes` moved to the shared core section, input bounds match the TOML specs, restart flags are shown on restart-required options, and all 3.0.0 options are exposed.
+* **Lower tick-thread overhead:** Replaced hot-path reflection and global synchronized weak maps with cached `VarHandle`/`MethodHandle` lookups and per-block-entity fields, throttled `setChanged()` saves, and stopped flushing `fluidcompat.log` synchronously on every debug/info line.
+* Fixed `"fluidcompt"` typo in `en_us.json` and added missing optional dependencies for `enderio`, `gtceu`, and `ad_astra` in `neoforge.mods.toml`.
+
+### Breaking changes
+
+* **API v2:** Bumped `FluidCompatApi.API_VERSION` from `1` to `2` (added `FluidCreditLedger`, `PumpProbeRegistry`, updated `FluidSweepRequest` / `FluidSweepResult`, and new default methods on `DrainBackend` and `CompatModule`).
+* **Removed config key:** `pneumaticcraft_pickup.requireOutputContainer` has been removed (use `pneumaticcraft_pickup.liquidHopperLeftoverNeedsOutput`). Legacy config file migration (`fluidcompact-*.toml` -> `fluidcompat-*.toml`) is still kept in 3.0.0.
+* **Unified `pumps.drainPercent`:** Global `pumps.drainPercent` now applies consistently across supported pumps through `FluidCreditLedger` (Seawater Pump continues to use its own `mekanism_elements_seawater_pump.drainPercent`).
 
 ## 2.4.0
 

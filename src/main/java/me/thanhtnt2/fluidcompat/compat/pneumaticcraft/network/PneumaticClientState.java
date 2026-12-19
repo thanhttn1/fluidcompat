@@ -1,26 +1,35 @@
 package me.thanhtnt2.fluidcompat.compat.pneumaticcraft.network;
 
-import net.minecraft.core.BlockPos;
+import java.util.Objects;
 
-/**
- * The last switch state the server reported to this client. One position and one boolean, replaced on every
- * update, so it cannot grow. Plain data: safe to load on a dedicated server.
- */
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import org.jetbrains.annotations.Nullable;
+
 public final class PneumaticClientState {
 
-    private static volatile long knownPos = Long.MIN_VALUE;
-    private static volatile boolean knownEnabled = true;
+    private record Snapshot(@Nullable ResourceKey<Level> dimension, long posLong, boolean enabled) {
+    }
+
+    private static volatile @Nullable Snapshot current;
 
     private PneumaticClientState() {
     }
 
-    public static void update(BlockPos pos, boolean enabled) {
-        knownPos = pos.asLong();
-        knownEnabled = enabled;
+    public static void update(@Nullable ResourceKey<Level> dimension, BlockPos pos, boolean enabled) {
+        current = new Snapshot(dimension, pos.asLong(), enabled);
     }
 
-    /** Defaults to "on", which is also the default of a hopper that was never touched. */
-    public static boolean isEnabled(BlockPos pos) {
-        return knownPos != pos.asLong() || knownEnabled;
+    public static void clear() {
+        current = null;
+    }
+
+    public static boolean isEnabled(@Nullable ResourceKey<Level> dimension, BlockPos pos) {
+        Snapshot snap = current;
+        if (snap == null || snap.posLong() != pos.asLong() || !Objects.equals(snap.dimension(), dimension)) {
+            return true;
+        }
+        return snap.enabled();
     }
 }

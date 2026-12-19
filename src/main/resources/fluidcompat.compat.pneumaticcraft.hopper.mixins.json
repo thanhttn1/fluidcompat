@@ -1,11 +1,12 @@
 {
-  "required": true,
+  "required": false,
   "minVersion": "0.8",
   "package": "me.thanhtnt2.fluidcompat.compat.pneumaticcraft.hopper.mixin.impl",
   "plugin": "me.thanhtnt2.fluidcompat.compat.pneumaticcraft.hopper.mixin.PneumaticHopperMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "LiquidHopperBlockEntityMixin"
+    "LiquidHopperBlockEntityMixin",
+    "GasLiftBlockEntityMixin"
   ],
   "injectors": {
     "defaultRequire": 1

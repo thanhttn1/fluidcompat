@@ -59,6 +59,15 @@ config="${mod_id}.compat.pneumaticcraft.hopper.mixins.json"
 [[mixins]]
 config="${mod_id}.compat.flowingfluidspatches.mixins.json"
 
+[[mixins]]
+config="${mod_id}.compat.fluidlogged.mixins.json"
+
+[[mixins]]
+config="${mod_id}.compat.hydrovoxel.mixins.json"
+
+[[mixins]]
+config="${mod_id}.compat.create.mixins.json"
+
 [[dependencies.${mod_id}]]
     modId="neoforge"
     type="required"
@@ -170,5 +179,26 @@ config="${mod_id}.compat.flowingfluidspatches.mixins.json"
     modId="immersivepetroleum"
     type="optional"
     versionRange="[4,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="enderio"
+    type="optional"
+    versionRange="[1,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="gtceu"
+    type="optional"
+    versionRange="[1,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="ad_astra"
+    type="optional"
+    versionRange="[1,)"
     ordering="AFTER"
     side="BOTH"

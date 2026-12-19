@@ -6,14 +6,13 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 
-/** Tags added together with the compat modules. Kept apart from {@link FluidCompatTags} to leave that class untouched. */
 public final class FluidCompatModulesTags {
 
-    /** Small blocks (pipes, cables) that fluids should flow through instead of treating them as walls. */
     public static final TagKey<Block> FLUID_PASSABLE_BLOCKS = blockTag("fluid_passable_blocks");
-
-    /** Pump items of the compat modules that get the explanation page in JEI. */
     public static final TagKey<Item> COMPAT_FINITE_PUMP_ITEMS = itemTag("compat_finite_pumps");
+    public static final TagKey<Block> POROUS_BLOCKS = FluidCompatTags.POROUS_BLOCKS;
+    public static final TagKey<Block> IMPERMEABLE_BLOCKS = FluidCompatTags.IMPERMEABLE_BLOCKS;
+    public static final TagKey<Block> PERMEABLE_GRATES = FluidCompatTags.PERMEABLE_GRATES;
 
     private FluidCompatModulesTags() {
     }

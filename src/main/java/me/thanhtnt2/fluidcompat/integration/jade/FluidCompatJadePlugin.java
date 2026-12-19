@@ -7,11 +7,6 @@ import snownee.jade.api.IWailaCommonRegistration;
 import snownee.jade.api.IWailaPlugin;
 import snownee.jade.api.WailaPlugin;
 
-/**
- * Discovered by Jade through its annotation scan, so it is never loaded when Jade is absent.
- * Providers are registered for all block entities and filter themselves by name,
- * which keeps this class free of Modern Industrialization references.
- */
 @WailaPlugin
 public final class FluidCompatJadePlugin implements IWailaPlugin {
 

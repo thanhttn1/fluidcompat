@@ -2,34 +2,40 @@ package me.thanhtnt2.fluidcompat.compat.flowingfluids;
 
 import java.util.List;
 
-import me.thanhtnt2.fluidcompat.api.FluidCompatApi;
 import me.thanhtnt2.fluidcompat.config.FluidCompatModulesConfig;
 import me.thanhtnt2.fluidcompat.config.WaterlogFlowOverride;
+import me.thanhtnt2.fluidcompat.core.OptionalBackends;
 import me.thanhtnt2.fluidcompat.logging.FluidCompatLog;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import traben.flowing_fluids.api.FlowingFluidsAPI;
 import traben.flowing_fluids.config.FFConfig;
 
-/**
- * Everything Fluid Compat tells Flowing Fluids about pipes, through Flowing Fluids' public API only.
- * Nothing here patches or copies Flowing Fluids code.
- */
-final class FlowingFluidsPipeRules {
+public final class FlowingFluidsPipeRules {
 
-    // Flowing Fluids looks the fluid up as found in the world, which can be either variant
-    private static final List<Fluid> DISPLACEMENT_FLUIDS =
-            List.of(Fluids.WATER, Fluids.FLOWING_WATER, Fluids.LAVA, Fluids.FLOWING_LAVA);
+    // source fluids only: FF 2.0.3 normalizes via sourceOf() and would duplicate FLOWING_* entries
+    private static final List<Fluid> DISPLACEMENT_FLUIDS = List.of(Fluids.WATER, Fluids.LAVA);
 
     private FlowingFluidsPipeRules() {
     }
 
-    /** Pipes placed or updated inside a fluid must not push that fluid out of their cell. */
+    static boolean shouldSkipNonDisplacerRegistration() {
+        return ModList.get().isLoaded("fluidlogged")
+                && !FluidCompatModulesConfig.FLUIDLOGGED_SYNC_BRIDGE.get()
+                && safeRequestedMode() == WaterlogFlowOverride.IGNORE;
+    }
+
     static void registerNonDisplacers(List<Block> blocks, List<TagKey<Block>> tags) {
-        FlowingFluidsAPI api = FlowingFluidsAPI.getInstance(FluidCompatApi.MOD_ID);
+        if (shouldSkipNonDisplacerRegistration()) {
+            FluidCompatLog.warn("[flowing_fluids_pipes] skipping non-displacer registration: Fluidlogged is loaded with "
+                    + "fluidlogged_pipes.syncBridge=false and waterlogFlowMode=IGNORE; keeping displacement avoids trapping thin water");
+            return;
+        }
+        FlowingFluidsAPI api = OptionalBackends.FlowingFluids.api();
         for (Fluid fluid : DISPLACEMENT_FLUIDS) {
             for (Block block : blocks) {
                 api.registerBlockThatWontDisplaceFluid(fluid, block);
@@ -38,48 +44,54 @@ final class FlowingFluidsPipeRules {
                 api.registerBlockTagThatWontDisplaceFluid(fluid, tag);
             }
         }
-        FluidCompatLog.info("[flowing_fluids_pipes] registered {} block(s) and {} tag(s) as non-displacers for {} fluid variants",
+        FluidCompatLog.info("[flowing_fluids_pipes] registered {} block(s) and {} tag(s) as non-displacers for {} base fluid(s)",
                 blocks.size(), tags.size(), DISPLACEMENT_FLUIDS.size());
     }
 
-    /** Applied each time a world starts, because Flowing Fluids reads its own setting from its config file only once. */
     static void onServerStarted(ServerStartedEvent event) {
         try {
             applyWaterlogFlowMode();
-        } catch (RuntimeException | LinkageError error) {
-            // Never let this optional tweak stop a world from starting
-            FluidCompatLog.error("Could not apply the Flowing Fluids waterlog flow mode", error);
+        } catch (RuntimeException | LinkageError | ReflectiveOperationException error) {
+            FluidCompatLog.error("[flowing_fluids_pipes] failed to apply Flowing Fluids waterlogFlowMode ("
+                    + FlowingFluidsCompatBridge.waterlogModeFieldName() + ")", error);
         }
     }
 
-    // Modes that let pipes join the fluid simulation duplicated water in testing, so they need an explicit opt-in
-    private static WaterlogFlowOverride safeRequestedMode() {
+    public static boolean isWaterlogModeIgnoreActive() {
+        return FlowingFluidsCompatBridge.isWaterlogModeIgnore();
+    }
+
+    static WaterlogFlowOverride safeRequestedMode() {
         WaterlogFlowOverride configured = FluidCompatModulesConfig.FF_PIPES_WATERLOG_MODE.get();
         boolean safe = configured == WaterlogFlowOverride.IGNORE
                 || configured == WaterlogFlowOverride.KEEP_FLOWING_FLUIDS_SETTING;
         if (safe || FluidCompatModulesConfig.FF_PIPES_ALLOW_EXPERIMENTAL_MODES.get()) {
             return configured;
         }
-        FluidCompatLog.warn("[flowing_fluids_pipes] waterlogFlowMode={} is experimental and can duplicate water; using IGNORE instead. "
-                + "Set allowExperimentalWaterlogModes=true to force it.", configured);
+        FluidCompatLog.warn("[flowing_fluids_pipes] waterlogFlowMode={} is experimental; using IGNORE instead "
+                + "(set allowExperimentalWaterlogModes=true to override)", configured);
         return WaterlogFlowOverride.IGNORE;
     }
 
-    private static void applyWaterlogFlowMode() {
+    private static void applyWaterlogFlowMode() throws ReflectiveOperationException {
         WaterlogFlowOverride requested = safeRequestedMode();
-        FFConfig flowingFluidsConfig = FlowingFluidsAPI.getInstance(FluidCompatApi.MOD_ID).getConfig();
-        FFConfig.WaterLogFlowMode current = flowingFluidsConfig.waterLogFlowMode;
+        FFConfig ffConfig = OptionalBackends.FlowingFluids.api().getConfig();
+        String fieldName = FlowingFluidsCompatBridge.waterlogModeFieldName();
+        if (!FlowingFluidsCompatBridge.hasWaterlogModeField()) {
+            FluidCompatLog.warn("[flowing_fluids_pipes] FFConfig has no waterLogFlowModeV2/waterLogFlowMode field; cannot apply {}", requested);
+            return;
+        }
+        Enum<?> current = FlowingFluidsCompatBridge.readWaterlogFlowMode(ffConfig);
         if (requested == WaterlogFlowOverride.KEEP_FLOWING_FLUIDS_SETTING) {
-            FluidCompatLog.info("[flowing_fluids_pipes] leaving Flowing Fluids waterlog flow mode at {}", current);
+            FluidCompatLog.info("[flowing_fluids_pipes] keeping FFConfig.{} = {}", fieldName, current);
             return;
         }
-        FFConfig.WaterLogFlowMode target = FFConfig.WaterLogFlowMode.valueOf(requested.name());
-        if (current == target) {
-            FluidCompatLog.info("[flowing_fluids_pipes] Flowing Fluids waterlog flow mode is already {}", target);
+        if (current != null && current.name().equals(requested.name())) {
+            FluidCompatLog.info("[flowing_fluids_pipes] FFConfig.{} is already {}", fieldName, current);
             return;
         }
-        // In-memory only: we deliberately do not call setConfig, so the player's own config file stays theirs
-        flowingFluidsConfig.waterLogFlowMode = target;
-        FluidCompatLog.info("[flowing_fluids_pipes] Flowing Fluids waterlog flow mode changed {} -> {} (in memory only)", current, target);
+        // in-memory override only; never overwrite user's flowing_fluids.json
+        Enum<?> applied = FlowingFluidsCompatBridge.writeWaterlogFlowMode(ffConfig, requested);
+        FluidCompatLog.info("[flowing_fluids_pipes] FFConfig.{} changed {} -> {} (in memory)", fieldName, current, applied);
     }
 }

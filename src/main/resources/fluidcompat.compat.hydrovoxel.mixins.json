@@ -1,0 +1,18 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "me.thanhtnt2.fluidcompat.compat.flowingfluids.hydrovoxel.mixin.impl",
+  "plugin": "me.thanhtnt2.fluidcompat.compat.flowingfluids.hydrovoxel.mixin.HydroVoxelMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ServerLevelHydroVoxelMixin",
+    "FFFluidUtilsHydroVoxelMixin",
+    "LevelHydroVoxelWakeMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

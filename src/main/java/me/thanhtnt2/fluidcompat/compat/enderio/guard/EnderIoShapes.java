@@ -2,6 +2,7 @@ package me.thanhtnt2.fluidcompat.compat.enderio.guard;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -13,24 +14,21 @@ import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Bytecode checks for the Ender IO hooks. Each hook steers several calls inside one method, so each check says "this
- * method still has exactly these calls, in this order" and nothing else that could change the world. Anything else and
- * the hook stays off with a reason in the log. Pure ASM and pure strings: nothing here loads Minecraft.
- *
- * <p>Written for Ender IO 8.2.x.
- */
 public final class EnderIoShapes {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FluidCompat/Mixin");
 
     static final String LEVEL = "net/minecraft/world/level/Level";
+    static final String BLOCK_STATE = "net/minecraft/world/level/block/state/BlockState";
+    static final String BLOCK_STATE_BASE = "net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase";
     static final String FLUID_STATE = "net/minecraft/world/level/material/FluidState";
     static final String FLUID = "net/minecraft/world/level/material/Fluid";
     static final String TANK = "com/enderio/enderio/foundation/io/fluid/TankAccess";
     static final String FLUID_ACTION = "net/neoforged/neoforge/fluids/capability/IFluidHandler$FluidAction";
 
+    static final String GET_BLOCK_STATE = "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;";
     static final String GET_FLUID_STATE = "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;";
+    static final String STATE_GET_FLUID_STATE = "()Lnet/minecraft/world/level/material/FluidState;";
     static final String SET_BLOCK = "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)Z";
     static final String GET_TYPE = "()Lnet/minecraft/world/level/material/Fluid;";
     static final String FILL = "(Lcom/enderio/enderio/foundation/attachment/FluidTankUser;"
@@ -38,49 +36,51 @@ public final class EnderIoShapes {
     static final String DRAIN = "(Lcom/enderio/enderio/foundation/attachment/FluidTankUser;I"
             + "Lnet/neoforged/neoforge/fluids/capability/IFluidHandler$FluidAction;)Lnet/neoforged/neoforge/fluids/FluidStack;";
 
+    private static final Set<String> ALLOWED_LEVEL_CALLS = Set.of(
+            "getBlockState", "getFluidState", "setBlock",
+            "isLoaded", "hasChunkAt", "isClientSide", "isOutsideBuildHeight", "getGameTime", "dimension");
+
     private EnderIoShapes() {
     }
-
-    // ------------------------------------------------------------------ Drain
 
     public static boolean isDrainHookable(ClassNode drain) {
         return report("enderio_drain", drainProblem(drain));
     }
 
-    /** @return what is missing, in words for the log, or null when both Drain methods have the expected shape */
     public static String drainProblem(ClassNode drain) {
         MethodNode step = find(drain, "drainFluids", "()V");
         MethodNode active = find(drain, "isActive", "()Z");
+        MethodNode tick = find(drain, "serverTick", "()V");
         if (step == null) {
             return "no drainFluids()V";
         }
         if (active == null) {
             return "no isActive()Z";
         }
-        String problem = firstProblem(
-                expectCalls(step, "drainFluids", LEVEL, "getFluidState", GET_FLUID_STATE, 1),
-                expectCalls(step, "drainFluids", LEVEL, "setBlock", SET_BLOCK, 1),
+        if (tick == null) {
+            return "no serverTick()V";
+        }
+        return firstProblem(
+                expectCalls(step, "drainFluids", LEVEL, "getBlockState", GET_BLOCK_STATE, 1),
+                expectStateGetFluidState(step, "drainFluids", 1),
+                expectCalls(step, "drainFluids", LEVEL, "setBlock", SET_BLOCK, 2),
                 expectCalls(step, "drainFluids", FLUID_STATE, "isSource", "()Z", 1),
                 expectCalls(step, "drainFluids", FLUID_STATE, "getType", GET_TYPE, 3),
                 expectCalls(step, "drainFluids", TANK, "fill", FILL, 2),
-                expectOnlyLevelCalls(step, "drainFluids"),
+                expectOnlyAllowedLevelCalls(step, "drainFluids"),
                 expectActions(step, "drainFluids", "SIMULATE", "EXECUTE"),
                 expectCalls(active, "isActive", LEVEL, "getFluidState", GET_FLUID_STATE, 1),
                 expectCalls(active, "isActive", FLUID_STATE, "isSource", "()Z", 1),
                 expectCalls(active, "isActive", FLUID_STATE, "getType", GET_TYPE, 1),
                 expectCalls(active, "isActive", TANK, "fill", FILL, 1),
-                expectOnlyLevelCalls(active, "isActive"),
+                expectOnlyAllowedLevelCalls(active, "isActive"),
                 expectActions(active, "isActive", "SIMULATE"));
-        return problem;
     }
-
-    // ------------------------------------------------------------------ Niard
 
     public static boolean isNiardHookable(ClassNode niard) {
         return report("enderio_niard", niardProblem(niard));
     }
 
-    /** @return what is missing, in words for the log, or null when both Niard methods have the expected shape */
     public static String niardProblem(ClassNode niard) {
         MethodNode place = find(niard, "placeFluid", "(Lnet/minecraft/core/BlockPos;)V");
         MethodNode consume = find(niard, "consumeResources", "()V");
@@ -93,13 +93,11 @@ public final class EnderIoShapes {
         return firstProblem(
                 expectCalls(place, "placeFluid", FLUID, "defaultFluidState", "()Lnet/minecraft/world/level/material/FluidState;", 1),
                 expectCalls(place, "placeFluid", LEVEL, "setBlock", SET_BLOCK, 1),
-                expectOnlyLevelCalls(place, "placeFluid"),
+                expectOnlyAllowedLevelCalls(place, "placeFluid"),
                 expectCalls(consume, "consumeResources", TANK, "drain", DRAIN, 1),
                 expectActions(consume, "consumeResources", "EXECUTE"),
                 expectBucketConstant(consume, "consumeResources"));
     }
-
-    // ------------------------------------------------------------------ helpers
 
     private static boolean report(String id, String problem) {
         if (problem != null) {
@@ -140,18 +138,33 @@ public final class EnderIoShapes {
         return null;
     }
 
-    // Anything else that could touch the world (removeBlock, destroyBlock, another setBlock ...) would be skipped or doubled
-    private static String expectOnlyLevelCalls(MethodNode method, String label) {
+    private static String expectStateGetFluidState(MethodNode method, String label, int expected) {
+        int found = 0;
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction instanceof MethodInsnNode call
+                    && (BLOCK_STATE.equals(call.owner) || BLOCK_STATE_BASE.equals(call.owner))
+                    && "getFluidState".equals(call.name)
+                    && STATE_GET_FLUID_STATE.equals(call.desc)) {
+                found++;
+            }
+        }
+        if (found != expected) {
+            return label + " calls BlockState.getFluidState " + found + " times, not " + expected;
+        }
+        return null;
+    }
+
+    // reject unexpected world-mutating Level calls (e.g. removeBlock, destroyBlock, setBlockAndUpdate)
+    private static String expectOnlyAllowedLevelCalls(MethodNode method, String label) {
         for (AbstractInsnNode instruction : method.instructions) {
             if (instruction instanceof MethodInsnNode call && LEVEL.equals(call.owner)
-                    && !("getFluidState".equals(call.name) || "setBlock".equals(call.name))) {
+                    && !ALLOWED_LEVEL_CALLS.contains(call.name)) {
                 return label + " also calls Level." + call.name;
             }
         }
         return null;
     }
 
-    // The order of the FluidAction constants tells which fill/drain is the simulation and which one really moves fluid
     private static String expectActions(MethodNode method, String label, String... expectedOrder) {
         List<String> found = new ArrayList<>();
         for (AbstractInsnNode instruction : method.instructions) {

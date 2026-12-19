@@ -12,9 +12,6 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/**
- * Runs the guards on small classes built in the test with the call shape of the Ad Astra Water Pump.
- */
 class AdAstraPumpShapesTest {
 
     private static final String STORAGE = "earth/terrarium/common_storage_lib/fluid/impl/SimpleFluidStorage";
@@ -43,12 +40,15 @@ class AdAstraPumpShapesTest {
             insertCalls[i] = call(STORAGE, "insert", INSERT);
         }
         if (touchesWorld) {
-            insertCalls[inserts] = call("net/minecraft/world/level/Level", "setBlock", "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)Z");
+            insertCalls[inserts] = call("net/minecraft/world/level/Level", "setBlock",
+                    "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)Z");
         }
         MethodInsnNode[] canPumpCalls = new MethodInsnNode[1 + isCalls];
-        canPumpCalls[0] = call("net/minecraft/world/level/Level", "getFluidState", "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;");
+        canPumpCalls[0] = call("net/minecraft/world/level/Level", "getFluidState",
+                "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;");
         for (int i = 0; i < isCalls; i++) {
-            canPumpCalls[1 + i] = call("net/minecraft/world/level/material/FluidState", "is", "(Lnet/minecraft/world/level/material/Fluid;)Z");
+            canPumpCalls[1 + i] = call("net/minecraft/world/level/material/FluidState", "is",
+                    "(Lnet/minecraft/world/level/material/Fluid;)Z");
         }
         ClassNode node = new ClassNode();
         node.methods.add(method("pump", PUMP, insertCalls));

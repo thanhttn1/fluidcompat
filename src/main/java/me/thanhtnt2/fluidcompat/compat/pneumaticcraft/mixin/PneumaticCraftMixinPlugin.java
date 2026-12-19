@@ -7,26 +7,24 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/**
- * Applies the pickup hook only if PneumaticCraft's shared pickup routine still reads exactly one config flag
- * and that flag is {@code dontUpdateInfiniteWaterSources}. The hook redirects every such read and answers it as
- * that one flag, so a second flag, or a different flag in its place, in a future PneumaticCraft would be answered
- * wrongly; in that case the hook is switched off (with a warning) instead.
- */
 public final class PneumaticCraftMixinPlugin extends GuardedCompatMixinPlugin {
 
-    private static final String CONFIG_VALUE_INTERNAL_NAME = "net/neoforged/neoforge/common/ModConfigSpec$BooleanValue";
+    public static final String TARGET = "me.desht.pneumaticcraft.common.util.FluidUtils";
+    public static final String TRY_PICKUP_DESC =
+            "(Lnet/neoforged/neoforge/fluids/capability/IFluidHandler;Lnet/minecraft/world/level/Level;"
+                    + "Lnet/minecraft/core/BlockPos;ZLnet/neoforged/neoforge/fluids/capability/IFluidHandler$FluidAction;)"
+                    + "Lnet/neoforged/neoforge/fluids/FluidStack;";
+    private static final String CONFIG_VALUE = "net/neoforged/neoforge/common/ModConfigSpec$BooleanValue";
     private static final String INFINITE_WATER_FLAG_FIELD = "dontUpdateInfiniteWaterSources";
 
     public PneumaticCraftMixinPlugin() {
-        super("pneumaticcraft",
-                "me.desht.pneumaticcraft.common.util.FluidUtils",
-                PneumaticCraftMixinPlugin::pickupReadsConfigFlag);
+        super("pneumaticcraft", TARGET, PneumaticCraftMixinPlugin::pickupMatchesShape);
     }
 
-    private static boolean pickupReadsConfigFlag(ClassNode target) {
+    public static boolean pickupMatchesShape(ClassNode target) {
         for (MethodNode method : target.methods) {
             if ("tryPickupFluid".equals(method.name)
+                    && TRY_PICKUP_DESC.equals(method.desc)
                     && countConfigFlagReads(method) == 1
                     && readsInfiniteWaterFlag(method)) {
                 return true;
@@ -49,7 +47,8 @@ public final class PneumaticCraftMixinPlugin extends GuardedCompatMixinPlugin {
         for (AbstractInsnNode instruction : method.instructions) {
             if (instruction instanceof MethodInsnNode call
                     && "get".equals(call.name)
-                    && CONFIG_VALUE_INTERNAL_NAME.equals(call.owner)) {
+                    && "()Ljava/lang/Object;".equals(call.desc)
+                    && CONFIG_VALUE.equals(call.owner)) {
                 reads++;
             }
         }

@@ -1,163 +1,232 @@
 package me.thanhtnt2.fluidcompat.compat.mekanismdieselgenerators;
 
-import java.util.Collections;
 import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 import me.thanhtnt2.fluidcompat.FluidCompat;
 import me.thanhtnt2.fluidcompat.api.FiniteFluidService;
-import me.thanhtnt2.fluidcompat.compat.common.CompatGate;
 import me.thanhtnt2.fluidcompat.api.FluidCompatApi;
 import me.thanhtnt2.fluidcompat.api.FluidIntakeRequest;
 import me.thanhtnt2.fluidcompat.api.FluidIntakeResult;
-import me.thanhtnt2.fluidcompat.config.FluidCompatModulesConfig;
+import me.thanhtnt2.fluidcompat.api.sweep.FluidSweepResult;
+import me.thanhtnt2.fluidcompat.api.sweep.FluidSweepResult.Status;
+import me.thanhtnt2.fluidcompat.compat.CompatMixinState;
+import me.thanhtnt2.fluidcompat.compat.common.CompatGate;
 import me.thanhtnt2.fluidcompat.config.FluidCompatConfig;
+import me.thanhtnt2.fluidcompat.config.FluidCompatModulesConfig;
+import me.thanhtnt2.fluidcompat.config.ShortfallBehavior;
+import me.thanhtnt2.fluidcompat.core.FluidCompatAttachments;
+import me.thanhtnt2.fluidcompat.core.PumpStatistics;
+import me.thanhtnt2.fluidcompat.core.compat.CompatCircuitBreaker;
+import me.thanhtnt2.fluidcompat.core.thin.ThinFluidPolicy;
 import me.thanhtnt2.fluidcompat.logging.FluidCompatLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.fluids.FluidStack;
+import org.jetbrains.annotations.Nullable;
 
-/**
- * Makes the world pay for the water a Mekanism Diesel Generators Shaft Pump or Inline Pump puts into its tank.
- *
- * <p>Called from the pump mixin right before the tank is filled, so the amount in {@code requested} is exactly what the
- * pump gains and exactly what must leave the world. These pumps work every tick, in amounts that are rarely a whole
- * number of levels (a level is 125 mB), so the part of a paid level the pump has not used yet is remembered per pump.
- * That keeps the accounting exact: the world is never charged for water nobody received. This class has no
- * compile-time reference to Mekanism Diesel Generators.
- */
 public final class MdgPumpBridge {
 
-    // Same idea as the other pump hooks: after this many failures in a row the hook stops for the session,
-    // instead of throwing every tick. The pump then runs like in plain Mekanism Diesel Generators.
-    private static final int MAX_CONSECUTIVE_FAILURES = 5;
+    private static final String HOOK_ID = "mekanism_diesel_generators.aux_pump";
+    private static final String THIN_HOOK_ID = "mekanism_diesel_generators.aux_thin";
+    private static final int DRY_RECHECK_TICKS = 20;
 
-    // Weak keys: a pump that is broken or unloaded takes its remainder with it, which only ever costs the world (never gains)
-    private static final Map<BlockEntity, PaidWater> PAID_BUT_UNUSED = Collections.synchronizedMap(new WeakHashMap<>());
-
-    // One level is 125 mB at 100% drain; the percent setting scales how much water a level is worth (125 * 100 = 12500)
-    private static final long MILLIBUCKETS_PER_PERCENT_UNIT = (long) FluidCompatApi.MILLIBUCKETS_PER_LEVEL * 100L;
-
-    private static int consecutiveFailures;
-    private static boolean switchedOff;
+    private static final CompatCircuitBreaker BREAKER =
+            CompatCircuitBreaker.create("mekanism_diesel_generators", 5);
 
     private MdgPumpBridge() {
     }
 
-    /**
-     * Forgets the failure counter, the switched-off state and the per-pump remainders. The integrated server is stopped
-     * and started again inside one game session, and a pump that tripped the breaker in one world must not stay
-     * unlimited in the next one. A dropped remainder is water the world paid for and nobody received, so this can
-     * only cost the world, never give a pump free water.
-     */
-    static void resetForNewServer() {
-        if (switchedOff) {
-            FluidCompatLog.info("[mekanism_diesel_generators] a new server started, the pump hook is switched on again");
+    public static FluidState fluidStateForDraw(
+            BlockEntity pump,
+            Level level,
+            BlockPos inletCell,
+            MdgPumpState state) {
+        if (BREAKER.isTripped()
+                || !(level instanceof ServerLevel serverLevel)
+                || !FluidCompatApi.isReady()
+                || !CompatGate.masterEnabled()
+                || !FluidCompatModulesConfig.MDG_PUMPS_ENABLED.get()
+                || !FluidCompatApi.service().isFinite(Fluids.WATER)) {
+            return level.getFluidState(inletCell);
         }
-        consecutiveFailures = 0;
-        switchedOff = false;
-        PAID_BUT_UNUSED.clear();
+        try {
+            BlockState blockState = serverLevel.getBlockState(inletCell);
+            if (ThinFluidPolicy.isLiquidBlockCell(blockState)) {
+                FluidState fs = blockState.getFluidState();
+                if (fs.isSource() && fs.getType() == Fluids.WATER) {
+                    state.setDryCooldown(0);
+                    return fs;
+                }
+                if (FluidCompatModulesConfig.MDG_PUMPS_DRAIN_THIN_WATER.get()
+                        && ThinFluidPolicy.isThinState(fs, Fluids.WATER)) {
+                    state.setDryCooldown(0);
+                    if (CompatMixinState.markHookReached(THIN_HOOK_ID)) {
+                        FluidCompatLog.info("[mekanism_diesel_generators] AuxDrive pump thin-water drain reached at "
+                                + pump.getBlockPos().toShortString());
+                    }
+                    return Fluids.WATER.defaultFluidState();
+                }
+                return fs;
+            }
+            // air at inlet: flush paid credit or trigger sweep fallback; non-air pipes/tanks fall through to MDG pipe/cap branch
+            if (blockState.isAir() && FluidCompatModulesConfig.MDG_PUMPS_DRAIN_THIN_WATER.get()) {
+                int drainPercent = FluidCompatConfig.DRAIN_PERCENT.get();
+                if (state.ledger().creditMillibuckets(drainPercent) > 0L) {
+                    return Fluids.WATER.defaultFluidState();
+                }
+                if (FluidCompatModulesConfig.SWEEP_ENABLED.get() && !state.consumeDryCooldown()) {
+                    return Fluids.WATER.defaultFluidState();
+                }
+            }
+            return Fluids.EMPTY.defaultFluidState();
+        } catch (RuntimeException | LinkageError error) {
+            BREAKER.recordFailure("AuxDrive inlet check failed at " + pump.getBlockPos().toShortString(), error);
+            return level.getFluidState(inletCell);
+        }
     }
 
-    /**
-     * @param inletCell the world block the pump is drawing from, or {@code null} if the hook could not note it
-     * @param requested what the pump is about to put into its tank
-     * @return what the pump may put into its tank instead: the same stack when the world could pay for it,
-     *         a smaller one (possibly {@link FluidStack#EMPTY}) when the water ran short
-     */
-    public static FluidStack payForDrawnWater(BlockEntity pump, BlockPos inletCell, FluidStack requested) {
-        if (switchedOff || requested.isEmpty() || !FluidCompatApi.isReady()) {
+    public static FluidStack payForDrawnWater(
+            BlockEntity pump,
+            @Nullable BlockPos inletCell,
+            MdgPumpState state,
+            FluidStack requested) {
+        if (BREAKER.isTripped() || requested.isEmpty() || !FluidCompatApi.isReady()) {
             return requested;
         }
         try {
-            FluidStack granted = payInsideLevel(pump, inletCell, requested);
-            consecutiveFailures = 0;
-            return granted;
+            return payInsideLevel(pump, inletCell, state, requested);
         } catch (RuntimeException | LinkageError error) {
-            // Fail open like every other bridge: a broken hook must never become a "ticking block entity" crash
-            return failOpen(pump, requested, error);
+            BREAKER.recordFailure("AuxDrive pump hook failed at " + pump.getBlockPos().toShortString(), error);
+            return requested;
         }
     }
 
-    private static FluidStack failOpen(BlockEntity pump, FluidStack requested, Throwable error) {
-        FluidCompatLog.errorThrottled("mdg-pump", "Mekanism Diesel Generators pump hook failed at "
-                + pump.getBlockPos().toShortString() + "; the pump runs unlimited until this is fixed", error);
-        consecutiveFailures++;
-        if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-            switchedOff = true;
-            FluidCompatLog.error("Mekanism Diesel Generators pump hook failed " + MAX_CONSECUTIVE_FAILURES
-                    + " times in a row and is switched off for this session", error);
-        }
-        return requested;
-    }
-
-    private static FluidStack payInsideLevel(BlockEntity pump, BlockPos inletCell, FluidStack requested) {
-        if (!CompatGate.masterEnabled() || !FluidCompatModulesConfig.MDG_PUMPS_ENABLED.get()
+    private static FluidStack payInsideLevel(
+            BlockEntity pump,
+            @Nullable BlockPos inletCell,
+            MdgPumpState state,
+            FluidStack requested) {
+        if (!CompatGate.masterEnabled()
+                || !FluidCompatModulesConfig.MDG_PUMPS_ENABLED.get()
                 || !(pump.getLevel() instanceof ServerLevel level)) {
             return requested;
         }
-        Fluid fluid = requested.getFluid();
+        Fluid fluid = ThinFluidPolicy.normalize(requested.getFluid());
         FiniteFluidService service = FluidCompatApi.service();
-        if (!service.isFinite(fluid)) {
+        if (fluid == null || !service.isFinite(fluid)) {
             return requested;
         }
         if (inletCell == null) {
-            // Cannot happen while both hooks are applied together; if it does, say so instead of failing silently
-            FluidCompatLog.errorThrottled("mdg-pump-inlet", "Mekanism Diesel Generators pump hook did not see the inlet block at "
-                    + pump.getBlockPos().toShortString() + "; the pump runs unlimited", new IllegalStateException("inlet cell not noted"));
+            FluidCompatLog.errorThrottled("mdg-pump-inlet",
+                    "MDG pump hook missing inlet cell at " + pump.getBlockPos().toShortString(),
+                    new IllegalStateException("inlet cell not captured"));
             return requested;
         }
-
-        PaidWater paid = PAID_BUT_UNUSED.computeIfAbsent(pump, key -> new PaidWater());
-        int wanted = requested.getAmount();
-        if (paid.millibuckets >= wanted) {
-            paid.millibuckets -= wanted;
-            return requested;
+        if (CompatMixinState.markHookReached(HOOK_ID)) {
+            FluidCompatLog.info("[mekanism_diesel_generators] AuxDrive pump hook reached for the first time at "
+                    + pump.getBlockPos().toShortString());
         }
 
-        int missing = wanted - paid.millibuckets;
+        long gameTime = level.getGameTime();
+        PumpStatistics stats = pump.getData(FluidCompatAttachments.PUMP_STATISTICS.get());
+        if (stats.isCoolingDown(gameTime, FluidCompatConfig.MIN_TICKS_BETWEEN_INTAKES.get())) {
+            return FluidStack.EMPTY;
+        }
+
+        BlockPos pumpPos = pump.getBlockPos();
+        ResourceLocation machineId = machineIdOf(pump);
+        boolean allowThin = FluidCompatModulesConfig.MDG_PUMPS_DRAIN_THIN_WATER.get();
+        boolean allowSweep = allowThin && FluidCompatModulesConfig.SWEEP_ENABLED.get();
+        List<BlockPos> directSources = ThinFluidPolicy.isPumpableFluidCell(level, inletCell, fluid, allowThin)
+                ? List.of(inletCell)
+                : List.of();
         int drainPercent = FluidCompatConfig.DRAIN_PERCENT.get();
-        // Round up so the world always pays at least what the pump is about to receive
-        int levelsToDrain = (int) Math.ceilDiv((long) missing * drainPercent, MILLIBUCKETS_PER_PERCENT_UNIT);
-        FluidIntakeRequest request = new FluidIntakeRequest(
-                level, pump.getBlockPos(), machineIdOf(pump), fluid, levelsToDrain, List.of(inletCell));
+        int wanted = requested.getAmount();
 
-        FluidIntakeResult result = service.requestIntake(request);
-        if (!result.managed() || result.requestedLevels() <= 0) {
+        int[] totalDrained = {0};
+        boolean[] unmanaged = {false};
+        boolean[] dryPass = {false};
+
+        long granted = state.ledger().settle(
+                wanted,
+                wanted,
+                drainPercent,
+                ShortfallBehavior.SCALE_DOWN,
+                null,
+                levels -> drainLevels(
+                        level, pumpPos, inletCell, machineId, fluid, directSources, allowSweep, state, levels,
+                        totalDrained, unmanaged, dryPass));
+
+        if (unmanaged[0]) {
             return requested;
         }
-        return settle(paid, requested, drainPercent, result);
+        if (dryPass[0] && totalDrained[0] == 0 && granted == 0L) {
+            state.setDryCooldown(DRY_RECHECK_TICKS);
+        } else if (totalDrained[0] > 0) {
+            state.setDryCooldown(0);
+        }
+
+        if (totalDrained[0] > 0 || granted > 0L || !directSources.isEmpty()) {
+            FluidCompatAttachments.recordIntake(pump, totalDrained[0], granted >= wanted, gameTime);
+        }
+        if (granted <= 0L) {
+            return FluidStack.EMPTY;
+        }
+        return granted >= wanted ? requested : requested.copyWithAmount((int) granted);
     }
 
-    /**
-     * Turns what the world paid into water for the tank, and keeps the part the pump could not use yet for the next call.
-     * Each level the world gives up is worth {@code 12500 / drainPercent} mB to the pump (125 mB at 100%), so a half-paid
-     * request gives half the water and nothing is ever received that the world did not pay for.
-     */
-    private static FluidStack settle(PaidWater paid, FluidStack requested, int drainPercent, FluidIntakeResult result) {
-        long paidMillibuckets = (long) result.drainedLevels() * MILLIBUCKETS_PER_PERCENT_UNIT / drainPercent;
-        long available = paid.millibuckets + paidMillibuckets;
-        long granted = Math.min(requested.getAmount(), available);
-        paid.millibuckets = (int) (available - granted);
-
-        if (granted >= requested.getAmount()) {
-            return requested;
+    private static int drainLevels(
+            ServerLevel level,
+            BlockPos pumpPos,
+            BlockPos inletCell,
+            ResourceLocation machineId,
+            Fluid fluid,
+            List<BlockPos> directSources,
+            boolean allowSweep,
+            MdgPumpState state,
+            int maxLevels,
+            int[] totalDrained,
+            boolean[] unmanaged,
+            boolean[] dryPass) {
+        if (!allowSweep) {
+            if (directSources.isEmpty()) {
+                return 0;
+            }
+            FluidIntakeResult direct = FluidCompatApi.service().requestIntake(
+                    new FluidIntakeRequest(level, pumpPos, machineId, fluid, maxLevels, directSources));
+            if (!direct.managed()) {
+                unmanaged[0] = true;
+                return maxLevels;
+            }
+            int drained = Math.max(0, direct.drainedLevels());
+            totalDrained[0] += drained;
+            return drained;
         }
-        return granted <= 0L ? FluidStack.EMPTY : requested.copyWithAmount((int) granted);
+
+        FluidSweepResult result = state.sweep().drainDirectThenSweep(
+                level, pumpPos, machineId, fluid, maxLevels, directSources, inletCell);
+        if (result.status() == Status.UNMANAGED) {
+            unmanaged[0] = true;
+            return maxLevels;
+        }
+        if (result.shouldBackOff()) {
+            dryPass[0] = true;
+        }
+        int drained = result.drainedLevels();
+        totalDrained[0] += drained;
+        return drained;
     }
 
     private static ResourceLocation machineIdOf(BlockEntity pump) {
         ResourceLocation key = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(pump.getType());
         return key != null ? key : ResourceLocation.fromNamespaceAndPath(FluidCompat.MODID, "unknown_pump");
-    }
-
-    /** Water the world already paid for but the pump has not received yet: less than one drained level's worth. */
-    private static final class PaidWater {
-        private int millibuckets;
     }
 }

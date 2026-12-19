@@ -2,7 +2,6 @@ package me.thanhtnt2.fluidcompat.compat.enderio.mixin.impl;
 
 import me.thanhtnt2.fluidcompat.compat.CompatMixinState;
 import me.thanhtnt2.fluidcompat.compat.enderio.EnderIoNiardRefund;
-import me.thanhtnt2.fluidcompat.compat.enderio.ThinLayerRule;
 import me.thanhtnt2.fluidcompat.logging.FluidCompatLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -13,15 +12,11 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Makes the Ender IO Niard pay only for the fluid the world really gains when it fills over a thin layer of its own
- * fluid, see {@link EnderIoNiardRefund}. Three injectors that work as one change (the fluid being placed, the moment
- * before the cell is replaced, the bucket that is then taken from the tank), so they keep Mixin's default
- * {@code require = 1} and the mixin is all or nothing. Worst case of a half hook: no refund, never extra fluid.
- */
 @Pseudo
 @Mixin(targets = "com.enderio.enderio.content.machines.niard.NiardBlockEntity", remap = false)
 public class NiardBlockEntityMixin {
@@ -34,9 +29,14 @@ public class NiardBlockEntityMixin {
     @Unique
     private int fluidcompat$heldLevels;
 
-    /** Notes which fluid the Niard is about to place; the fluid itself is passed on untouched. */
+    @Inject(method = "placeFluid(Lnet/minecraft/core/BlockPos;)V", at = @At("HEAD"), remap = false)
+    private void fluidcompat$resetBeforePlace(BlockPos pos, CallbackInfo ci) {
+        this.fluidcompat$placedFluid = null;
+        this.fluidcompat$heldLevels = 0;
+    }
+
     @Redirect(
-            method = "placeFluid",
+            method = "placeFluid(Lnet/minecraft/core/BlockPos;)V",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/material/Fluid;defaultFluidState()Lnet/minecraft/world/level/material/FluidState;", remap = false),
             remap = false)
     private FluidState fluidcompat$notePlacedFluid(Fluid fluid) {
@@ -44,19 +44,20 @@ public class NiardBlockEntityMixin {
         return fluid.defaultFluidState();
     }
 
-    /** Right before the cell is replaced: how much of the new bucket was already in the world there? */
+    // only credit held levels when setBlock actually succeeds; failed placement must not grant a refund
     @Redirect(
-            method = "placeFluid",
+            method = "placeFluid(Lnet/minecraft/core/BlockPos;)V",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)Z", remap = false),
             remap = false)
     private boolean fluidcompat$replaceCell(Level level, BlockPos pos, BlockState placed, int flags) {
-        this.fluidcompat$heldLevels = EnderIoNiardRefund.levelsHeldBeforeReplacing(level, pos, this.fluidcompat$placedFluid);
-        return level.setBlock(pos, placed, flags);
+        int held = EnderIoNiardRefund.levelsHeldBeforeReplacing(level, pos, this.fluidcompat$placedFluid);
+        boolean placedOk = level.setBlock(pos, placed, flags);
+        this.fluidcompat$heldLevels = placedOk ? held : 0;
+        return placedOk;
     }
 
-    /** The bucket taken from the tank after a placement: whole minus what the layer already held. */
     @ModifyArg(
-            method = "consumeResources",
+            method = "consumeResources()V",
             at = @At(value = "INVOKE", target = "Lcom/enderio/enderio/foundation/io/fluid/TankAccess;drain(Lcom/enderio/enderio/foundation/attachment/FluidTankUser;ILnet/neoforged/neoforge/fluids/capability/IFluidHandler$FluidAction;)Lnet/neoforged/neoforge/fluids/FluidStack;", remap = false),
             index = 1,
             remap = false)
@@ -68,8 +69,20 @@ public class NiardBlockEntityMixin {
             return bucket;
         }
         if (CompatMixinState.markHookReached(HOOK_ID)) {
-            FluidCompatLog.info("[enderio] Niard charged only the gain over a thin layer for the first time");
+            FluidCompatLog.info("[enderio] Niard refunded existing thin layer");
         }
-        return Math.min(bucket, ThinLayerRule.niardChargeMillibuckets(held));
+        return Math.min(bucket, EnderIoNiardRefund.chargeMillibuckets(held));
+    }
+
+    @Inject(method = "consumeResources()V", at = @At("RETURN"), remap = false)
+    private void fluidcompat$clearAfterConsume(CallbackInfo ci) {
+        this.fluidcompat$heldLevels = 0;
+        this.fluidcompat$placedFluid = null;
+    }
+
+    @Inject(method = "tryPlaceFluid()V", at = @At("RETURN"), require = 0, remap = false)
+    private void fluidcompat$clearAfterTryPlace(CallbackInfo ci) {
+        this.fluidcompat$heldLevels = 0;
+        this.fluidcompat$placedFluid = null;
     }
 }
